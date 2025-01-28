@@ -835,8 +835,9 @@ static bool SetProcessGroupValue(pid_t tid, const std::string& attr_name, int64_
     return true;
 }
 
-bool setProcessGroupSwappiness(uid_t, pid_t pid, int swappiness) {
-    return SetProcessGroupValue(pid, "MemSwappiness", swappiness);
+[[deprecated("Retained for ABI compatibility for GRF")]]
+bool setProcessGroupSwappiness(uid_t, pid_t, int) {
+    return false;
 }
 
 bool setProcessGroupSoftLimit(uid_t, pid_t pid, int64_t soft_limit_in_bytes) {
