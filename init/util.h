@@ -102,6 +102,7 @@ Result<std::string> ParseUmountAll(const std::vector<std::string>& args);
 void SetStdioToDevNull(char** argv);
 void InitKernelLogging(char** argv);
 bool IsRecoveryMode();
+bool ShouldOverrideForceNormalBoot(const std::string& cmdline, const std::string& bootconfig);
 
 bool IsDefaultMountNamespaceReady();
 void SetDefaultMountNamespaceReady();
