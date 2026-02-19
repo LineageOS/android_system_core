@@ -115,6 +115,11 @@ void FreeRamdisk(DIR* dir, dev_t dev) {
 
 bool ForceNormalBoot(const std::string& cmdline, const std::string& bootconfig) {
     std::string value;
+    // Mechanics to override bootloder config for force normalboot
+    if (ShouldOverrideForceNormalBoot(cmdline, bootconfig)) {
+        // override force_normal_boot in case of Ota Recovery
+        return false;
+    }
     if (android::fs_mgr::GetBootconfigFromString(bootconfig, "androidboot.force_normal_boot",
                                                  &value)) {
         return value == "1";

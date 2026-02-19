@@ -1349,6 +1349,9 @@ static void ExportKernelBootProps() {
         { "ro.boot.bootloader", "ro.bootloader", "unknown", },
         { "ro.boot.hardware",   "ro.hardware",   "unknown", },
         { "ro.boot.revision",   "ro.revision",   "0", },
+#ifdef OVERRIDE_FORCE_NORMAL_BOOT
+	{ "ro.boot.force_normal_boot", "ro.force_normal_boot", "0",},
+#endif
             // clang-format on
     };
     for (const auto& prop : prop_map) {
