@@ -202,7 +202,7 @@ BatteryStatus getBatteryStatus(const char* status) {
     auto ret = mapSysfsString(status, batteryStatusMap);
     if (!ret) {
         KLOG_WARNING(LOG_TAG, "Unknown battery status '%s'\n", status);
-        *ret = BatteryStatus::UNKNOWN;
+        ret = BatteryStatus::UNKNOWN;
     }
 
     return *ret;
@@ -222,7 +222,7 @@ BatteryCapacityLevel getBatteryCapacityLevel(const char* capacityLevel) {
     auto ret = mapSysfsString(capacityLevel, batteryCapacityLevelMap);
     if (!ret) {
         KLOG_WARNING(LOG_TAG, "Unsupported battery capacity level '%s'\n", capacityLevel);
-        *ret = BatteryCapacityLevel::UNSUPPORTED;
+        ret = BatteryCapacityLevel::UNSUPPORTED;
     }
 
     return *ret;
@@ -248,7 +248,7 @@ BatteryHealth getBatteryHealth(const char* status) {
     auto ret = mapSysfsString(status, batteryHealthMap);
     if (!ret) {
         KLOG_WARNING(LOG_TAG, "Unknown battery health '%s'\n", status);
-        *ret = BatteryHealth::UNKNOWN;
+        ret = BatteryHealth::UNKNOWN;
     }
 
     return *ret;
@@ -288,7 +288,7 @@ BatteryChargingPolicy getBatteryChargingPolicy(const char* chargingPolicy) {
 
     auto ret = mapSysfsString(chargingPolicy, batteryChargingPolicyMap);
     if (!ret) {
-        *ret = BatteryChargingPolicy::DEFAULT;
+        ret = BatteryChargingPolicy::DEFAULT;
     }
 
     return *ret;
@@ -304,7 +304,7 @@ BatteryChargingState getBatteryChargingState(const char* chargingState) {
 
     auto ret = mapSysfsString(chargingState, batteryChargingStateMap);
     if (!ret) {
-        *ret = BatteryChargingState::NORMAL;
+        ret = BatteryChargingState::NORMAL;
     }
 
     return *ret;
@@ -337,7 +337,7 @@ static BatteryMonitor::PowerSupplyType readPowerSupplyType(const String8& path) 
     auto ret = mapSysfsString(buf.c_str(), supplyTypeMap);
     if (!ret) {
         KLOG_WARNING(LOG_TAG, "Unknown power supply type '%s'\n", buf.c_str());
-        *ret = BatteryMonitor::ANDROID_POWER_SUPPLY_TYPE_UNKNOWN;
+        ret = BatteryMonitor::ANDROID_POWER_SUPPLY_TYPE_UNKNOWN;
     }
 
     return static_cast<BatteryMonitor::PowerSupplyType>(*ret);
