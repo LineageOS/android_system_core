@@ -30,6 +30,13 @@ prebuilt_etc {
 }
 
 prebuilt_etc {
+    name: "cgroups.ota_recovery.json",
+    filename: "cgroups.json",
+    ota_recovery_ramdisk: true,
+    src: "cgroups.ota_recovery.json",
+}
+
+prebuilt_etc {
     name: "task_profiles.json",
     src: "task_profiles.json",
 }
