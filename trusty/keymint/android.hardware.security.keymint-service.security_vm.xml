@@ -13,5 +13,6 @@
         <name>android.hardware.security.keymint</name>
         <version>3</version>
         <fqname>IRemotelyProvisionedComponent/default</fqname>
+        <accessor>android.os.IAccessor/IRemotelyProvisionedComponent/security_vm_keymint</accessor>
     </hal>
 </manifest>
