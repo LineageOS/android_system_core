@@ -141,7 +141,6 @@ cc_binary {
 cc_binary {
     name: "android.hardware.security.keymint-service.trusty_tee.cpp",
     defaults: ["android.hardware.security.keymint-service.trusty.defaults"],
-    init_rc: ["keymint/android.hardware.security.keymint-service.trusty_tee.cpp.rc"],
 }
 
 // vintf fragment packaged in vendor apex
