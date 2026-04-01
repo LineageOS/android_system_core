@@ -60,7 +60,6 @@ rust_binary {
     ],
     vendor: true,
     defaults: ["android.hardware.security.keymint-service.rust.trusty.default"],
-    init_rc: ["android.hardware.security.keymint-service.trusty_tee.nonsecure.rc"],
     features: ["nonsecure"],
     rustlibs: [
         "libkmr_hal",
