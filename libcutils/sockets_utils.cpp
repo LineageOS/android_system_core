@@ -25,3 +25,12 @@ int toggle_O_NONBLOCK(int fd) {
     }
     return fd;
 }
+
+int toggle_O_CLOEXEC(int fd) {
+    if (fd == -1) return -1;
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) == -1) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}

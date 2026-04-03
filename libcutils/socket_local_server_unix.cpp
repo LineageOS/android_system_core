@@ -40,6 +40,7 @@ int socket_local_server(const char *name, int namespaceId, int type)
 #include <netinet/in.h>
 
 #include "socket_local_unix.h"
+#include "sockets_utils.h"
 
 #define LISTEN_BACKLOG 4
 
@@ -98,8 +99,9 @@ int socket_local_server(const char *name, int namespaceId, int type)
 {
     int err;
     int s;
-    
-    s = socket(AF_LOCAL, type, 0);
+
+    // Set CLOEXEC to avoid leaking file descriptors to child processes
+    s = toggle_O_CLOEXEC(socket(AF_LOCAL, type, 0));
     if (s < 0) return -1;
 
     err = socket_local_server_bind(s, name, namespaceId);

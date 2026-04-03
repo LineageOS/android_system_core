@@ -54,8 +54,9 @@ int socket_network_client_timeout(const char* host, int port, int type, int time
     int result = -1;
     for (struct addrinfo* addr = addrs; addr != NULL; addr = addr->ai_next) {
         // The Mac doesn't have SOCK_NONBLOCK.
+        // Set CLOEXEC to avoid leaking file descriptors to child processes
         int s = socket(addr->ai_family, type, addr->ai_protocol);
-        if (s == -1 || toggle_O_NONBLOCK(s) == -1) break;
+        if (s == -1 || toggle_O_CLOEXEC(s) == -1 || toggle_O_NONBLOCK(s) == -1) break;
 
         int rc = connect(s, addr->ai_addr, addr->ai_addrlen);
         if (rc == 0) {
