@@ -293,7 +293,7 @@ impl MountInfo {
         self.excluded_devices.contains(device)
     }
 
-    fn get_included(&self) -> Iter<DeviceNumber, PathBuf> {
+    fn get_included(&self) -> Iter<'_, DeviceNumber, PathBuf> {
         self.included_devices.iter()
     }
 }
