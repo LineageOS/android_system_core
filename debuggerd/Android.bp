@@ -17,6 +17,7 @@ cc_defaults {
         "-fno-finite-loops",
         "-DANDROID_DEBUGGABLE=0",
         "-DANDROID_DISABLE_TLS_FOR_LINKER=1",
+        "-Wthread-safety",
     ] + select(release_flag("RELEASE_DEPRECATE_RUNTIME_APEX"), {
         true: ["-DRELEASE_DEPRECATE_RUNTIME_APEX"],
         default: [],
