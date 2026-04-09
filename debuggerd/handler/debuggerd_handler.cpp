@@ -18,9 +18,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <inttypes.h>
 #include <linux/futex.h>
-#include <pthread.h>
 #include <sched.h>
 #include <signal.h>
 #include <stddef.h>
@@ -39,11 +37,14 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <mutex>
+
 #include <android-base/file.h>
 #include <android-base/macros.h>
 #include <android-base/parsebool.h>
 #include <android-base/parseint.h>
 #include <android-base/properties.h>
+#include <android-base/thread_annotations.h>
 #include <android-base/unique_fd.h>
 #include <async_safe/log.h>
 #include <bionic/reserved_signals.h>
@@ -62,9 +63,7 @@ using ::android::base::Pipe;
 // We muck with our fds in a 'thread' that doesn't share the same fd table.
 // Close fds in that thread with a raw close syscall instead of going through libc.
 struct FdsanBypassCloser {
-  static void Close(int fd) {
-    syscall(__NR_close, fd);
-  }
+  static void Close(int fd) { syscall(__NR_close, fd); }
 };
 
 using unique_fd = android::base::unique_fd_impl<FdsanBypassCloser>;
@@ -225,12 +224,9 @@ static inline void futex_wait(volatile void* ftx, int value) {
 
 class ErrnoRestorer {
  public:
-  ErrnoRestorer() : saved_errno_(errno) {
-  }
+  ErrnoRestorer() : saved_errno_(errno) {}
 
-  ~ErrnoRestorer() {
-    errno = saved_errno_;
-  }
+  ~ErrnoRestorer() { errno = saved_errno_; }
 
  private:
   int saved_errno_;
@@ -242,7 +238,9 @@ extern "C" void debuggerd_fallback_handler(siginfo_t*, ucontext_t*, void*);
 static debuggerd_callbacks_t g_callbacks;
 
 // Mutex to ensure only one crashing thread dumps itself.
-static pthread_mutex_t crash_mutex = PTHREAD_MUTEX_INITIALIZER;
+static std::mutex crash_mutex;
+static std::mutex first_crash_mutex;
+static bool first_crash GUARDED_BY(first_crash_mutex) = true;
 
 // Don't use async_safe_fatal because it exits via abort, which might put us back into
 // a signal handler.
@@ -577,8 +575,7 @@ static int debuggerd_dispatch_pseudothread(void* arg) {
                              thread_info->pseudothread_tid);
     async_safe_format_buffer(debuggerd_dump_type, sizeof(debuggerd_dump_type), "%d",
                              get_dump_type(thread_info));
-    async_safe_format_buffer(ppid_str, sizeof(ppid_str), "%d",
-                             crash_dump_ppid);
+    async_safe_format_buffer(ppid_str, sizeof(ppid_str), "%d", crash_dump_ppid);
 
     execle(CRASH_DUMP_PATH, CRASH_DUMP_NAME, main_tid, pseudothread_tid, debuggerd_dump_type,
            ppid_str, nullptr, nullptr);
@@ -660,12 +657,16 @@ static void resend_signal(siginfo_t* info) {
 
 // Handler that does crash dumping by forking and doing the processing in the child.
 // Do this by ptracing the relevant thread, and then execing debuggerd to do the actual dump.
-static void debuggerd_signal_handler(int signal_number, siginfo_t* info, void* context) {
+//
+// There can't be any Clang Thread Safety Analysis because there is a code path where
+// the crash_mutex is unlocked before its locked.
+static void debuggerd_signal_handler(int signal_number, siginfo_t* info,
+                                     void* context) NO_THREAD_SAFETY_ANALYSIS {
   // Make sure we don't change the value of errno, in case a signal comes in between the process
   // making a syscall and checking errno.
   ErrnoRestorer restorer;
 
-  auto *ucontext = static_cast<ucontext_t*>(context);
+  auto* ucontext = static_cast<ucontext_t*>(context);
 
   // It's possible somebody cleared the SA_SIGINFO flag, which would mean
   // our "info" arg holds an undefined value.
@@ -748,7 +749,7 @@ static void debuggerd_signal_handler(int signal_number, siginfo_t* info, void* c
                             "MTE DISABLED FOR %d MS OF CPU TIME.",
                             reenable_timer);
       timer_t timerid{};
-      struct sigevent sev {};
+      struct sigevent sev{};
       sev.sigev_signo = BIONIC_ENABLE_MTE;
       sev.sigev_notify = SIGEV_THREAD_ID;
       sev.sigev_value.sival_int = previous;
@@ -759,7 +760,7 @@ static void debuggerd_signal_handler(int signal_number, siginfo_t* info, void* c
       if (timer_create(CLOCK_THREAD_CPUTIME_ID, &sev, &timerid) == -1) {
         fatal_errno("timer_create() failed");
       }
-      struct itimerspec its {};
+      struct itimerspec its{};
       its.it_value.tv_sec = reenable_timer / 1000;
       its.it_value.tv_nsec = (reenable_timer % 1000) * 1000000;
 
@@ -771,7 +772,7 @@ static void debuggerd_signal_handler(int signal_number, siginfo_t* info, void* c
           ANDROID_LOG_ERROR, "libc",
           "MTE ERROR DETECTED BUT RUNNING IN PERMISSIVE MODE. CONTINUING WITH MTE DISABLED.");
     }
-    pthread_mutex_unlock(&crash_mutex);
+    crash_mutex.unlock();
   }
 
   // If sival_int is ~0, it means that the fallback handler has been called
@@ -794,9 +795,10 @@ static void debuggerd_signal_handler(int signal_number, siginfo_t* info, void* c
   }
 
   // Only allow one thread to handle a signal at a time.
-  int ret = pthread_mutex_lock(&crash_mutex);
-  if (ret != 0) {
-    async_safe_format_log(ANDROID_LOG_INFO, "libc", "pthread_mutex_lock failed: %s", strerror(ret));
+  if (!crash_mutex.try_lock()) {
+    async_safe_format_log(
+        ANDROID_LOG_INFO, "libc",
+        "crash_mutex lock failed in signal handler, another thread is already crashing");
     return;
   }
 
@@ -835,9 +837,9 @@ static void debuggerd_signal_handler(int signal_number, siginfo_t* info, void* c
   // Essentially pthread_create without CLONE_FILES, so we still work during file descriptor
   // exhaustion.
   pid_t child_pid =
-    clone(debuggerd_dispatch_pseudothread, pseudothread_stack,
-          CLONE_THREAD | CLONE_SIGHAND | CLONE_VM | CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID,
-          &thread_info, nullptr, nullptr, &thread_info.pseudothread_tid);
+      clone(debuggerd_dispatch_pseudothread, pseudothread_stack,
+            CLONE_THREAD | CLONE_SIGHAND | CLONE_VM | CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID,
+            &thread_info, nullptr, nullptr, &thread_info.pseudothread_tid);
   if (child_pid == -1) {
     fatal_errno("failed to spawn debuggerd dispatch thread");
   }
@@ -861,12 +863,12 @@ static void debuggerd_signal_handler(int signal_number, siginfo_t* info, void* c
   if (info->si_signo == BIONIC_SIGNAL_DEBUGGER) {
     // If the signal is fatal, don't unlock the mutex to prevent other crashing threads from
     // starting to dump right before our death.
-    pthread_mutex_unlock(&crash_mutex);
+    crash_mutex.unlock();
   } else if (process_info.recoverable_crash) {
     if (recoverable_gwp_asan_crash) {
       gwp_asan_callbacks.debuggerd_gwp_asan_post_crash_report(info->si_addr);
     }
-    pthread_mutex_unlock(&crash_mutex);
+    crash_mutex.unlock();
   }
 #ifdef __aarch64__
   else if (info->si_signo == SIGSEGV && info->si_code == SEGV_MTEAERR && getppid() == 1) {
@@ -926,8 +928,11 @@ void debuggerd_init(debuggerd_callbacks_t* callbacks) {
   debuggerd_register_handlers(&action);
 }
 
-bool debuggerd_handle_gwp_asan_signal(int signal_number, siginfo_t* info, void* context) {
-  if (g_callbacks.get_gwp_asan_callbacks == nullptr) return false;
+bool debuggerd_handle_gwp_asan_signal(int signal_number, siginfo_t* info, void* context)
+    EXCLUDES(first_crash_mutex, crash_mutex) {
+  if (g_callbacks.get_gwp_asan_callbacks == nullptr) {
+    return false;
+  }
   gwp_asan_callbacks_t gwp_asan_callbacks = g_callbacks.get_gwp_asan_callbacks();
   if (gwp_asan_callbacks.debuggerd_needs_gwp_asan_recovery == nullptr ||
       gwp_asan_callbacks.debuggerd_gwp_asan_pre_crash_report == nullptr ||
@@ -946,9 +951,7 @@ bool debuggerd_handle_gwp_asan_signal(int signal_number, siginfo_t* info, void* 
   // mitigate against this, only generate a debuggerd crash report for the first
   // GWP-ASan crash encountered. We still need to do the patching up of the
   // allocator though, so do that.
-  static pthread_mutex_t first_crash_mutex = PTHREAD_MUTEX_INITIALIZER;
-  pthread_mutex_lock(&first_crash_mutex);
-  static bool first_crash = true;
+  std::lock_guard<std::mutex> lock(first_crash_mutex);
 
   if (first_crash) {
     // `debuggerd_signal_handler` will call
@@ -960,8 +963,6 @@ bool debuggerd_handle_gwp_asan_signal(int signal_number, siginfo_t* info, void* 
     gwp_asan_callbacks.debuggerd_gwp_asan_pre_crash_report(info->si_addr);
     gwp_asan_callbacks.debuggerd_gwp_asan_post_crash_report(info->si_addr);
   }
-
-  pthread_mutex_unlock(&first_crash_mutex);
   return true;
 }
 
@@ -975,7 +976,8 @@ bool debuggerd_handle_gwp_asan_signal(int signal_number, siginfo_t* info, void* 
 // disable MTE on the thread, and allow the process to continue (indicated by
 // returning 'true'). If the crash has nothing to do with GWP-ASan/MTE, or
 // recovery isn't possible, return 'false'.
-bool debuggerd_handle_signal(int signal_number, siginfo_t* info, void* context) {
+bool debuggerd_handle_signal(int signal_number, siginfo_t* info, void* context)
+    EXCLUDES(crash_mutex) {
   if (signal_number != SIGSEGV) return false;
   if (info->si_code == SEGV_MTEAERR || info->si_code == SEGV_MTESERR) {
     if (!is_permissive_mte()) return false;
