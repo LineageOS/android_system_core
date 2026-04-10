@@ -491,7 +491,6 @@ static bool GetGuestRegistersFromCrashedProcess(pid_t tid, NativeBridgeGuestRegs
     return false;
   }
 #else
-  // TODO(b/339287219): Add case for Riscv host.
   return false;
 #endif
   auto ptr_to_guest_slot = base + TLS_SLOT_NATIVE_BRIDGE_GUEST_STATE * sizeof(uintptr_t);
