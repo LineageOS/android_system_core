@@ -140,6 +140,14 @@ bool Keychords::GeteventEnable(int fd) {
     int version;
     if (::ioctl(fd, EVIOCGVERSION, &version)) return false;
 
+    Keychords::Mask types(EV_MAX);
+    if (::ioctl(fd, EVIOCGBIT(0, types.bytesize()), types.data()) == -1) {
+        return false;
+    }
+    if (!types.GetBit(EV_KEY) || types.GetBit(EV_ABS)) {
+        return false;
+    }
+
 #ifdef EVIOCSMASK
     static auto EviocsmaskSupported = true;
     if (EviocsmaskSupported) {
