@@ -21,7 +21,6 @@ package {
 
 cc_library_static {
     name: "libprocessgroup_util",
-    cpp_std: "gnu++23",
     vendor_available: true,
     product_available: true,
     ramdisk_available: true,
