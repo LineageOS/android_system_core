@@ -17,50 +17,36 @@
 #include <libdebuggerd/tombstone_proto_to_text.h>
 #include <libdebuggerd/utility_host.h>
 
-#include <ctype.h>
-#include <inttypes.h>
 #include <signal.h>
-
 #include <algorithm>
+#include <format>
 #include <functional>
-#include <optional>
-#include <set>
+#include <iterator>
 #include <string>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <android-base/unique_fd.h>
 
 #include "libdebuggerd/utility_host.h"
 #include "tombstone.pb.h"
 
-using android::base::StringAppendF;
-using android::base::StringPrintf;
-
-#define CB(log, ...) callback(StringPrintf(__VA_ARGS__), log)
+#define CB(log, ...) callback(std::format(__VA_ARGS__), log)
 #define CBL(...) CB(true, __VA_ARGS__)
 #define CBS(...) CB(false, __VA_ARGS__)
 using CallbackType = std::function<void(const std::string& line, bool should_log)>;
 using SymbolizeCallbackType = std::function<void(const BacktraceFrame& frame)>;
 
-#define DESCRIBE_FLAG(flag) \
-  if (value & flag) {       \
-    desc += ", ";           \
-    desc += #flag;          \
-    value &= ~flag;         \
-  }
-
 static std::string describe_end(long value, std::string& desc) {
   if (value) {
-    desc += StringPrintf(", unknown 0x%lx", value);
+    desc += std::format(", unknown 0x{:x}", value);
   }
-  return desc.empty() ? "" : " (" + desc.substr(2) + ")";
+  return desc.empty() ? "" : std::format(" ({})", desc.substr(2));
 }
 
-static const char* abi_string(const Architecture& arch) {
+static constexpr std::string_view abi_string(Architecture arch) {
   switch (arch) {
     case Architecture::ARM32:
       return "arm";
@@ -77,8 +63,8 @@ static const char* abi_string(const Architecture& arch) {
   }
 }
 
-static int pointer_width(const Tombstone& tombstone) {
-  switch (tombstone.arch()) {
+static constexpr int pointer_width(Architecture arch) {
+  switch (arch) {
     case Architecture::ARM32:
       return 4;
     case Architecture::ARM64:
@@ -94,7 +80,7 @@ static int pointer_width(const Tombstone& tombstone) {
   }
 }
 
-static uint64_t untag_address(Architecture arch, uint64_t addr) {
+static constexpr uint64_t untag_address(Architecture arch, uint64_t addr) {
   if (arch == Architecture::ARM64) {
     return addr & ((1ULL << 56) - 1);
   }
@@ -103,40 +89,40 @@ static uint64_t untag_address(Architecture arch, uint64_t addr) {
 
 static void print_thread_header(CallbackType callback, const Tombstone& tombstone,
                                 const Thread& thread, bool should_log) {
-  const char* process_name = "<unknown>";
+  std::string_view process_name = "<unknown>";
   if (!tombstone.executable_name().empty()) {
-    CB(should_log, "Executable: %s", tombstone.executable_name().c_str());
+    CB(should_log, "Executable: {}", tombstone.executable_name());
   } else {
     CB(should_log, "Executable: <unknown>");
   }
   if (!tombstone.command_line().empty()) {
-    process_name = tombstone.command_line()[0].c_str();
-    CB(should_log, "Cmdline: %s", android::base::Join(tombstone.command_line(), " ").c_str());
+    process_name = tombstone.command_line()[0];
+    CB(should_log, "Cmdline: {}", android::base::Join(tombstone.command_line(), " "));
   } else {
     CB(should_log, "Cmdline: <unknown>");
   }
   if (tombstone.ppid() == 0) {
-    CB(should_log, "pid: %d, tid: %d, name: %s  >>> %s <<<", tombstone.pid(), thread.id(),
-       thread.name().c_str(), process_name);
+    CB(should_log, "pid: {}, tid: {}, name: {}  >>> {} <<<", tombstone.pid(), thread.id(),
+       thread.name(), process_name);
   } else {
-    CB(should_log, "pid: %d, ppid: %d, tid: %d, name: %s  >>> %s <<<", tombstone.pid(),
-       tombstone.ppid(), thread.id(), thread.name().c_str(), process_name);
+    CB(should_log, "pid: {}, ppid: {}, tid: {}, name: {}  >>> {} <<<", tombstone.pid(),
+       tombstone.ppid(), thread.id(), thread.name(), process_name);
   }
-  CB(should_log, "uid: %d", tombstone.uid());
+  CB(should_log, "uid: {}", tombstone.uid());
   if (thread.tagged_addr_ctrl() != -1) {
-    CB(should_log, "tagged_addr_ctrl: %016" PRIx64 "%s", thread.tagged_addr_ctrl(),
-       describe_tagged_addr_ctrl(thread.tagged_addr_ctrl()).c_str());
+    CB(should_log, "tagged_addr_ctrl: {:016x}{}", thread.tagged_addr_ctrl(),
+       describe_tagged_addr_ctrl(thread.tagged_addr_ctrl()));
   }
   if (thread.pac_enabled_keys() != -1) {
-    CB(should_log, "pac_enabled_keys: %016" PRIx64 "%s", thread.pac_enabled_keys(),
-       describe_pac_enabled_keys(thread.pac_enabled_keys()).c_str());
+    CB(should_log, "pac_enabled_keys: {:016x}{}", thread.pac_enabled_keys(),
+       describe_pac_enabled_keys(thread.pac_enabled_keys()));
   }
 
   if (tombstone.arch() == Architecture::ARM64) {
     // See if the esr register exists.
     for (const auto& reg : thread.registers()) {
       if (reg.name() == "esr" && reg.u64() != 0U) {
-        CB(should_log, "esr: %016" PRIx64 " %s", reg.u64(), describe_esr(reg.u64()).c_str());
+        CB(should_log, "esr: {:016x} {}", reg.u64(), describe_esr(reg.u64()));
         break;
       }
     }
@@ -144,11 +130,11 @@ static void print_thread_header(CallbackType callback, const Tombstone& tombston
 }
 
 static void print_register_row(CallbackType callback, int word_size,
-                               std::vector<std::pair<std::string, uint64_t>> row, bool should_log) {
+                               const std::vector<std::pair<std::string, uint64_t>>& row,
+                               bool should_log) {
   std::string output = "  ";
   for (const auto& [name, value] : row) {
-    output += android::base::StringPrintf("  %-3s %0*" PRIx64, name.c_str(), 2 * word_size,
-                                          static_cast<uint64_t>(value));
+    output += std::format("  {0:<3} {2:0>{1}x}", name, 2 * word_size, value);
   }
   callback(output, should_log);
 }
@@ -158,9 +144,9 @@ static void print_thread_registers(CallbackType callback, const Tombstone& tombs
   static constexpr size_t column_count = 4;
   std::vector<std::pair<std::string, uint64_t>> current_row;
   std::vector<std::pair<std::string, uint64_t>> special_row;
-  std::unordered_set<std::string> special_registers;
+  std::unordered_set<std::string_view> special_registers;
 
-  int word_size = pointer_width(tombstone);
+  int word_size = pointer_width(tombstone.arch());
 
   switch (tombstone.arch()) {
     case Architecture::ARM32:
@@ -184,7 +170,7 @@ static void print_thread_registers(CallbackType callback, const Tombstone& tombs
       break;
 
     default:
-      CBL("Unknown architecture %d printing thread registers", tombstone.arch());
+      CBL("Unknown architecture {} printing thread registers", static_cast<int>(tombstone.arch()));
       return;
   }
 
@@ -234,20 +220,20 @@ static void print_backtrace(CallbackType callback, SymbolizeCallbackType symboli
   for (const auto& frame : backtrace) {
     std::string function;
     if (!frame.function_name().empty()) {
-      function =
-          StringPrintf(" (%s+%" PRId64 ")", frame.function_name().c_str(), frame.function_offset());
+      function = std::format(" ({}+{})", frame.function_name(), frame.function_offset());
     }
 
     std::string build_id;
     if (!frame.build_id().empty()) {
-      build_id = StringPrintf(" (BuildId: %s)", frame.build_id().c_str());
+      build_id = std::format(" (BuildId: {})", frame.build_id());
     }
 
-    int ptr_width = pointer_width(tombstone) * 2;
-    std::string line =
-        StringPrintf("      #%02d pc %0*" PRIx64, index++, ptr_width, frame.rel_pc());
+    int ptr_width = pointer_width(tombstone.arch()) * 2;
+
+    auto line = std::format("      #{:02} pc {:0>{}x}", index++, frame.rel_pc(), ptr_width);
+
     if (display_sp) {
-      line += StringPrintf(" sp %0*" PRIx64, ptr_width, frame.sp());
+      line += std::format(" sp {:0>{}x}", frame.sp(), ptr_width);
 
       if (index < backtrace.size()) {
         const MemoryMapping sp_map = find_map(tombstone, frame.sp());
@@ -260,8 +246,8 @@ static void print_backtrace(CallbackType callback, SymbolizeCallbackType symboli
           bool new_map_set = false;
           if (sp_map.begin_address() == next_sp_map.begin_address()) {
             // The sp is in the same map as the next frame, show stack frame size.
-            line += StringPrintf(
-                "+%" PRId64, (next_sp > frame.sp()) ? next_sp - frame.sp() : frame.sp() - next_sp);
+            line += std::format(
+                "+{}", (next_sp > frame.sp()) ? next_sp - frame.sp() : frame.sp() - next_sp);
           } else {
             line += "(new map";
             new_map_set = true;
@@ -280,10 +266,10 @@ static void print_backtrace(CallbackType callback, SymbolizeCallbackType symboli
     }
     line += "  " + frame.file_name();
     if (frame.file_map_offset() != 0) {
-      line += StringPrintf(" (offset 0x%" PRIx64 ")", frame.file_map_offset());
+      line += std::format(" (offset 0x{:x})", frame.file_map_offset());
     }
     line += function + build_id;
-    CB(should_log, "%s", line.c_str());
+    CB(should_log, "{}", line);
 
     symbolize(frame);
   }
@@ -293,11 +279,10 @@ static void print_thread_backtrace(CallbackType callback, SymbolizeCallbackType 
                                    const Tombstone& tombstone, const Thread& thread,
                                    bool should_log, bool display_sp) {
   CBS("");
-  CB(should_log, "%d total frames", thread.current_backtrace().size());
+  CB(should_log, "{} total frames", thread.current_backtrace().size());
   CB(should_log, "backtrace:");
   if (!thread.backtrace_note().empty()) {
-    CB(should_log, "  NOTE: %s",
-       android::base::Join(thread.backtrace_note(), "\n  NOTE: ").c_str());
+    CB(should_log, "  NOTE: {}", android::base::Join(thread.backtrace_note(), "\n  NOTE: "));
   }
   print_backtrace(callback, symbolize, tombstone, thread.current_backtrace(), should_log,
                   display_sp);
@@ -307,13 +292,13 @@ static void print_thread_memory_dump(CallbackType callback, const Tombstone& tom
                                      const Thread& thread) {
   static constexpr size_t bytes_per_line = 16;
   static_assert(bytes_per_line == kTagGranuleSize);
-  int word_size = pointer_width(tombstone);
+  int word_size = pointer_width(tombstone.arch());
   for (const auto& mem : thread.memory_dump()) {
     CBS("");
     if (mem.mapping_name().empty()) {
-      CBS("memory near %s:", mem.register_name().c_str());
+      CBS("memory near {}:", mem.register_name());
     } else {
-      CBS("memory near %s (%s):", mem.register_name().c_str(), mem.mapping_name().c_str());
+      CBS("memory near {} ({}):", mem.register_name(), mem.mapping_name());
     }
     uint64_t addr = mem.begin_address();
     for (size_t offset = 0; offset < mem.memory().size(); offset += bytes_per_line) {
@@ -324,7 +309,7 @@ static void print_thread_memory_dump(CallbackType callback, const Tombstone& tom
             static_cast<uint64_t>(mem.arm_mte_metadata().memory_tags()[offset / kTagGranuleSize])
             << 56;
       }
-      std::string line = StringPrintf("    %0*" PRIx64, word_size * 2, tagged_addr + offset);
+      std::string line = std::format("    {:0>{}x}", tagged_addr + offset, word_size * 2);
 
       size_t bytes = std::min(bytes_per_line, mem.memory().size() - offset);
       for (size_t i = 0; i < bytes; i += word_size) {
@@ -333,7 +318,7 @@ static void print_thread_memory_dump(CallbackType callback, const Tombstone& tom
         // Assumes little-endian, but what doesn't?
         memcpy(&word, mem.memory().data() + offset + i, word_size);
 
-        StringAppendF(&line, " %0*" PRIx64, word_size * 2, word);
+        line += std::format(" {:0>{}x}", word, word_size * 2);
       }
 
       char ascii[bytes_per_line + 1];
@@ -348,7 +333,7 @@ static void print_thread_memory_dump(CallbackType callback, const Tombstone& tom
         }
       }
 
-      CBS("%s  %s", line.c_str(), ascii);
+      CBS("{}  {}", line, ascii);
     }
   }
 }
@@ -379,7 +364,7 @@ static void print_tag_dump(CallbackType callback, const Tombstone& tombstone) {
   const std::string& tags = memory_dump.arm_mte_metadata().memory_tags();
 
   CBS("");
-  CBS("Memory tags around the fault address (0x%" PRIx64 "), one tag per %zu bytes:",
+  CBS("Memory tags around the fault address (0x{:x}), one tag per {} bytes:",
       signal.fault_address(), kTagGranuleSize);
   constexpr uintptr_t kRowStartMask = ~(kNumTagColumns * kTagGranuleSize - 1);
 
@@ -399,38 +384,33 @@ static void print_tag_dump(CallbackType callback, const Tombstone& tombstone) {
           granule_addr >= memory_dump.begin_address() + num_tags * kTagGranuleSize) {
         row_contents += " . ";
       } else if (granule_addr == fault_granule) {
-        row_contents += StringPrintf("[%1hhx]", tags[tag_index++]);
+        row_contents += std::format("[{:x}]", tags[tag_index++]);
         row_has_fault = true;
       } else {
-        row_contents += StringPrintf(" %1hhx ", tags[tag_index++]);
+        row_contents += std::format(" {:x} ", tags[tag_index++]);
       }
     }
 
-    if (row_contents.back() == ' ') row_contents.pop_back();
-
-    if (row_has_fault) {
-      CBS("    =>0x%" PRIxPTR ":%s", row_addr, row_contents.c_str());
-    } else {
-      CBS("      0x%" PRIxPTR ":%s", row_addr, row_contents.c_str());
+    if (row_contents.back() == ' ') {
+      row_contents.pop_back();
     }
+
+    CBS("{}0x{:x}:{}", row_has_fault ? "    =>" : "      ", row_addr, row_contents);
   }
 }
 
 static void print_memory_maps(CallbackType callback, const Tombstone& tombstone) {
-  int word_size = pointer_width(tombstone);
-  const auto format_pointer = [word_size](uint64_t ptr) -> std::string {
+  int word_size = pointer_width(tombstone.arch());
+  std::function<std::string(uint64_t)> format_pointer = [word_size](uint64_t ptr) -> std::string {
     if (word_size == 8) {
-      uint64_t top = ptr >> 32;
-      uint64_t bottom = ptr & 0xFFFFFFFF;
-      return StringPrintf("%08" PRIx64 "'%08" PRIx64, top, bottom);
+      return std::format("{:08x}'{:08x}", ptr >> 32, ptr & 0xFFFFFFFF);
     }
-
-    return StringPrintf("%0*" PRIx64, word_size * 2, ptr);
+    return std::format("{:0>{}x}", ptr, word_size * 2);
   };
 
   std::string memory_map_header =
-      StringPrintf("memory map (%d %s):", tombstone.memory_mappings().size(),
-                   tombstone.memory_mappings().size() == 1 ? "entry" : "entries");
+      std::format("memory map ({} {}):", tombstone.memory_mappings().size(),
+                  tombstone.memory_mappings().size() == 1 ? "entry" : "entries");
 
   const Signal& signal_info = tombstone.signal_info();
   bool has_fault_address = signal_info.has_fault_address();
@@ -443,50 +423,48 @@ static void print_memory_maps(CallbackType callback, const Tombstone& tombstone)
       if (has_fault_address) {
         if (fault_address < map.begin_address()) {
           memory_map_header +=
-              StringPrintf("\n--->Fault address falls at %s before any mapped regions",
-                           format_pointer(fault_address).c_str());
+              std::format("\n--->Fault address falls at {} before any mapped regions",
+                          format_pointer(fault_address));
           printed_fault_address_marker = true;
         } else {
           memory_map_header += " (fault address prefixed with --->)";
         }
       }
-      CBS("%s", memory_map_header.c_str());
+      CBS("{}", memory_map_header);
     }
 
     std::string line = "    ";
     if (has_fault_address && !printed_fault_address_marker) {
       if (fault_address < map.begin_address()) {
         printed_fault_address_marker = true;
-        CBS("--->Fault address falls at %s between mapped regions",
-            format_pointer(fault_address).c_str());
+        CBS("--->Fault address falls at {} between mapped regions", format_pointer(fault_address));
       } else if (fault_address >= map.begin_address() && fault_address < map.end_address()) {
         printed_fault_address_marker = true;
         line = "--->";
       }
     }
-    StringAppendF(&line, "%s-%s ", format_pointer(map.begin_address()).c_str(),
-                  format_pointer(map.end_address() - 1).c_str());
+    line += std::format("{}-{} ", format_pointer(map.begin_address()),
+                        format_pointer(map.end_address() - 1));
+
     std::string flags_str("---");
     if (map.read()) flags_str[0] = 'r';
     if (map.write()) flags_str[1] = 'w';
     if (map.execute()) flags_str[2] = 'x';
     line += flags_str;
-    StringAppendF(&line, "  %8" PRIx64 "  %8" PRIx64, map.offset(),
-                  map.end_address() - map.begin_address());
-
+    line += std::format("  {:8x}  {:8x}", map.offset(), map.end_address() - map.begin_address());
     if (!map.mapping_name().empty()) {
-      StringAppendF(&line, "  %s", map.mapping_name().c_str());
+      line += std::format("  {}", map.mapping_name());
 
       if (!map.build_id().empty()) {
-        StringAppendF(&line, " (BuildId: %s)", map.build_id().c_str());
+        line += std::format(" (BuildId: {})", map.build_id());
       }
 
       if (map.load_bias() != 0) {
-        StringAppendF(&line, " (load bias 0x%" PRIx64 ")", map.load_bias());
+        line += std::format(" (load bias 0x{:x})", map.load_bias());
       }
     }
 
-    CBS("%s", line.c_str());
+    CBS("{}", line);
     if (!map.vmflags().empty()) {
       // The spacing should cause the vm flags string to line up with the rw-
       // from the map line.
@@ -494,18 +472,18 @@ static void print_memory_maps(CallbackType callback, const Tombstone& tombstone)
       //   17(map addr) * 2 + 1(dash) + 1(space)- 9(VmFlags: )
       // For 32 bit platforms, space length:
       //   8(map addr) * 2 + 1(dash) + 1(space) - 9(VmFlags: )
-      CBS("    %*sVmFlags: %s", pointer_width(tombstone) == 8 ? 27 : 9, " ", map.vmflags().c_str());
+      CBS("    {:{}}VmFlags: {}", " ", pointer_width(tombstone.arch()) == 8 ? 27 : 9,
+          map.vmflags());
     }
   }
 
   if (has_fault_address && !printed_fault_address_marker) {
-    CBS("--->Fault address falls at %s after any mapped regions",
-        format_pointer(fault_address).c_str());
+    CBS("--->Fault address falls at {} after any mapped regions", format_pointer(fault_address));
   }
 }
 
-static std::string get_crash_type(const Thread& thread, const std::string& reg_name,
-                                  const uint64_t write_mask) {
+static std::string_view get_crash_type(const Thread& thread, const std::string& reg_name,
+                                       const uint64_t write_mask) {
   for (const auto& reg : thread.registers()) {
     if (reg.name() == reg_name) {
       if (reg.u64() & write_mask) {
@@ -517,7 +495,7 @@ static std::string get_crash_type(const Thread& thread, const std::string& reg_n
   return "";
 }
 
-static std::string get_read_write_desc(const Architecture& arch, const Thread& thread) {
+static std::string_view get_read_write_desc(const Architecture& arch, const Thread& thread) {
   switch (arch) {
     case Architecture::ARM32:
       return get_crash_type(thread, "error_code", (1U << 11));
@@ -540,7 +518,7 @@ static void print_main_thread(CallbackType callback, SymbolizeCallbackType symbo
 
   if (signal_info.has_sender()) {
     sender_desc =
-        StringPrintf(" from pid %d, uid %d", signal_info.sender_pid(), signal_info.sender_uid());
+        std::format(" from pid {}, uid {}", signal_info.sender_pid(), signal_info.sender_uid());
   }
 
   bool is_async_mte_crash = false;
@@ -550,33 +528,33 @@ static void print_main_thread(CallbackType callback, SymbolizeCallbackType symbo
   } else {
     std::string fault_addr_desc;
     if (signal_info.has_fault_address()) {
-      fault_addr_desc =
-          StringPrintf("0x%0*" PRIx64, 2 * pointer_width(tombstone), signal_info.fault_address());
+      fault_addr_desc = std::format("0x{:0>{}x}", signal_info.fault_address(),
+                                    2 * pointer_width(tombstone.arch()));
+
       fault_addr_desc += get_read_write_desc(tombstone.arch(), thread);
     } else {
       fault_addr_desc = "--------";
     }
 
-    CBL("signal %d (%s), code %d (%s%s), fault addr %s", signal_info.number(),
-        signal_info.name().c_str(), signal_info.code(), signal_info.code_name().c_str(),
-        sender_desc.c_str(), fault_addr_desc.c_str());
+    CBL("signal {} ({}), code {} ({}{}), fault addr {}", signal_info.number(), signal_info.name(),
+        signal_info.code(), signal_info.code_name(), sender_desc, fault_addr_desc);
     is_async_mte_crash = signal_info.number() == SIGSEGV && signal_info.code() == SEGV_MTEAERR;
     is_mte_crash = is_async_mte_crash ||
                    (signal_info.number() == SIGSEGV && signal_info.code() == SEGV_MTESERR);
   }
 
   if (tombstone.causes_size() == 1) {
-    CBL("Cause: %s", tombstone.causes(0).human_readable().c_str());
+    CBL("Cause: {}", tombstone.causes(0).human_readable());
   }
 
   if (!tombstone.abort_message().empty()) {
-    CBL("Abort message: '%s'", tombstone.abort_message().c_str());
+    CBL("Abort message: '{}'", tombstone.abort_message());
   }
 
   for (const auto& crash_detail : tombstone.crash_details()) {
-    std::string oct_encoded_name = oct_encode_non_printable(crash_detail.name());
-    std::string oct_encoded_data = oct_encode_non_printable(crash_detail.data());
-    CBL("Extra crash detail: %s: '%s'", oct_encoded_name.c_str(), oct_encoded_data.c_str());
+    auto oct_encoded_name = oct_encode_non_printable(crash_detail.name());
+    auto oct_encoded_data = oct_encode_non_printable(crash_detail.data());
+    CBL("Extra crash detail: {}: '{}'", oct_encoded_name, oct_encoded_data);
   }
 
   print_thread_registers(callback, tombstone, thread, true);
@@ -601,21 +579,21 @@ static void print_main_thread(CallbackType callback, SymbolizeCallbackType symbo
 
   if (tombstone.has_stack_history_buffer()) {
     for (const StackHistoryBufferEntry& shbe : tombstone.stack_history_buffer().entries()) {
-      std::string stack_record_str = StringPrintf(
-          "stack_record fp:0x%" PRIx64 " tag:0x%" PRIx64 " pc:%s+0x%" PRIx64, shbe.fp(), shbe.tag(),
-          shbe.addr().file_name().c_str(), shbe.addr().rel_pc());
+      std::string stack_record_str =
+          std::format("stack_record fp:0x{:x} tag:0x{:x} pc:{}+0x{:x}", shbe.fp(), shbe.tag(),
+                      shbe.addr().file_name(), shbe.addr().rel_pc());
       if (!shbe.addr().build_id().empty()) {
-        StringAppendF(&stack_record_str, " (BuildId: %s)", shbe.addr().build_id().c_str());
+        stack_record_str += std::format(" (BuildId: {})", shbe.addr().build_id());
       }
 
-      CBL("%s", stack_record_str.c_str());
+      CBL("{}", stack_record_str);
     }
   }
 
   for (const Cause& cause : tombstone.causes()) {
     if (tombstone.causes_size() > 1) {
       CBS("");
-      CBL("Cause: %s", cause.human_readable().c_str());
+      CBL("Cause: {}", cause.human_readable());
     }
 
     if (cause.has_memory_error() && cause.memory_error().has_heap()) {
@@ -623,14 +601,14 @@ static void print_main_thread(CallbackType callback, SymbolizeCallbackType symbo
 
       if (heap_object.deallocation_backtrace_size() != 0) {
         CBS("");
-        CBL("deallocated by thread %" PRIu64 ":", heap_object.deallocation_tid());
+        CBL("deallocated by thread {}:", heap_object.deallocation_tid());
         print_backtrace(callback, symbolize, tombstone, heap_object.deallocation_backtrace(),
                         /*should_log*/ true, display_sp);
       }
 
       if (heap_object.allocation_backtrace_size() != 0) {
         CBS("");
-        CBL("allocated by thread %" PRIu64 ":", heap_object.allocation_tid());
+        CBL("allocated by thread {}:", heap_object.allocation_tid());
         print_backtrace(callback, symbolize, tombstone, heap_object.allocation_backtrace(),
                         /*should_log*/ true, display_sp);
       }
@@ -660,9 +638,9 @@ static void print_main_thread(CallbackType callback, SymbolizeCallbackType symbo
 void print_logs(CallbackType callback, const Tombstone& tombstone, int tail) {
   for (const auto& buffer : tombstone.log_buffers()) {
     if (tail) {
-      CBS("--------- tail end of log %s", buffer.name().c_str());
+      CBS("--------- tail end of log {}", buffer.name());
     } else {
-      CBS("--------- log %s", buffer.name().c_str());
+      CBS("--------- log {}", buffer.name());
     }
 
     int begin = 0;
@@ -675,8 +653,8 @@ void print_logs(CallbackType callback, const Tombstone& tombstone, int tail) {
 
       static const char* kPrioChars = "!.VDIWEFS";
       char priority = (msg.priority() < strlen(kPrioChars) ? kPrioChars[msg.priority()] : '?');
-      CBS("%s %5u %5u %c %-8s: %s", msg.timestamp().c_str(), msg.pid(), msg.tid(), priority,
-          msg.tag().c_str(), msg.message().c_str());
+      CBS("{} {:5} {:5} {} {:<8}: {}", msg.timestamp(), msg.pid(), msg.tid(), priority, msg.tag(),
+          msg.message());
     }
   }
 }
@@ -685,11 +663,11 @@ static void print_guest_thread(CallbackType callback, SymbolizeCallbackType symb
                                const Tombstone& tombstone, const Thread& guest_thread, pid_t tid,
                                bool should_log, bool display_sp) {
   CBS("--- --- --- --- --- --- --- --- --- --- --- --- --- --- --- ---");
-  CBS("Guest thread information for tid: %d", tid);
+  CBS("Guest thread information for tid: {}", tid);
   print_thread_registers(callback, tombstone, guest_thread, should_log);
 
   CBS("");
-  CB(true, "%d total frames", guest_thread.current_backtrace().size());
+  CB(true, "{} total frames", guest_thread.current_backtrace().size());
   CB(true, "backtrace:");
   print_backtrace(callback, symbolize, tombstone, guest_thread.current_backtrace(), should_log,
                   display_sp);
@@ -700,21 +678,21 @@ static void print_guest_thread(CallbackType callback, SymbolizeCallbackType symb
 bool tombstone_proto_to_text(const Tombstone& tombstone, CallbackType callback,
                              SymbolizeCallbackType symbolize, bool display_sp) {
   CBL("*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***");
-  CBL("Build fingerprint: '%s'", tombstone.build_fingerprint().c_str());
+  CBL("Build fingerprint: '{}'", tombstone.build_fingerprint());
   if (!tombstone.kernel_release().empty()) {
-    CBL("Kernel Release: '%s'", tombstone.kernel_release().c_str());
+    CBL("Kernel Release: '{}'", tombstone.kernel_release());
   }
-  CBL("Revision: '%s'", tombstone.revision().c_str());
-  CBL("ABI: '%s'", abi_string(tombstone.arch()));
+  CBL("Revision: '{}'", tombstone.revision());
+  CBL("ABI: '{}'", abi_string(tombstone.arch()));
   if (tombstone.guest_arch() != Architecture::NONE) {
-    CBL("Guest architecture: '%s'", abi_string(tombstone.guest_arch()));
+    CBL("Guest architecture: '{}'", abi_string(tombstone.guest_arch()));
   }
-  CBL("Timestamp: %s", tombstone.timestamp().c_str());
-  CBL("Process uptime: %ds", tombstone.process_uptime());
+  CBL("Timestamp: {}", tombstone.timestamp());
+  CBL("Process uptime: {}s", tombstone.process_uptime());
 
   // only print this info if the page size is not 4k or has been in 16k mode
   if (tombstone.page_size() != 4096) {
-    CBL("Page size: %d bytes", tombstone.page_size());
+    CBL("Page size: {} bytes", tombstone.page_size());
   } else if (tombstone.has_been_16kb_mode()) {
     CBL("Has been in 16 KB mode before: yes");
   }
@@ -762,9 +740,9 @@ bool tombstone_proto_to_text(const Tombstone& tombstone, CallbackType callback,
     CBS("");
     CBS("open files:");
     for (const auto& fd : tombstone.open_fds()) {
-      std::string line = StringPrintf("    fd %d: %s (", fd.fd(), fd.path().c_str());
+      std::string line = std::format("    fd {}: {} (", fd.fd(), fd.path());
       if (!fd.owner().empty()) {
-        line += StringPrintf("owned by %s 0x%" PRIx64, fd.owner().c_str(), fd.tag());
+        line += std::format("owned by {} 0x{:x}", fd.owner(), fd.tag());
       } else {
         line += "unowned";
       }
@@ -773,7 +751,7 @@ bool tombstone_proto_to_text(const Tombstone& tombstone, CallbackType callback,
       if (!fd.details().empty()) {
         line += " (" + fd.details() + ")";
       }
-      CBS("%s", line.c_str());
+      CBS("{}", line);
     }
   }
 
