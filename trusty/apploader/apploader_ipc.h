@@ -18,6 +18,8 @@
 
 #include <stdint.h>
 
+#define UUID_STR_SIZE (37)
+
 #define APPLOADER_PORT "com.android.trusty.apploader"
 
 enum apploader_command : uint32_t {
@@ -45,10 +47,15 @@ enum apploader_command : uint32_t {
  * @APPLOADER_ERR_INTERNAL:             miscellaneous or internal apploader
  *                                      error not covered by the above
  * @APPLOADER_ERR_INVALID_VERSION:      invalid application version
- * @APPLOADER_ERR_POLICY_VIOLATION:     signature verification succeeded but
- *                                      key+manifest combination not allowed
- *                                      by app loader policy engine
+ * @APPLOADER_ERR_POLICY_VIOLATION:     for loading, signature verification
+ *                                      succeeded but key+manifest combination
+ *                                      is not allowed by app loader policy
+ *                                      engine.  Unloading of critical apps or
+ *                                      non-loaded apps is also disallowed.
  * @APPLOADER_ERR_NOT_ENCRYPTED:        unmet application encryption requirement
+ * @APPLOADER_ERR_NOT_FOUND:            the app could not be found
+ *                                      (for unloading)
+ * @APPLOADER_ERR_TIMED_OUT:            request timed out (unloading)
  */
 enum apploader_error : uint32_t {
     APPLOADER_NO_ERROR = 0,
@@ -62,6 +69,8 @@ enum apploader_error : uint32_t {
     APPLOADER_ERR_INVALID_VERSION,
     APPLOADER_ERR_POLICY_VIOLATION,
     APPLOADER_ERR_NOT_ENCRYPTED,
+    APPLOADER_ERR_NOT_FOUND,
+    APPLOADER_ERR_TIMED_OUT,
 };
 
 /**
@@ -79,7 +88,7 @@ struct apploader_header {
  * Load an application from a given memory region. The request message also
  * contains a handle for a memfd that contains the application package.
  *
- * The response is a &struct apploader_resp with the error code or
+ * The response is a &struct apploader_resp with the error code
  * %APPLOADER_NO_ERROR on success.
  */
 struct apploader_load_app_req {
@@ -87,9 +96,22 @@ struct apploader_load_app_req {
 } __packed;
 
 /**
+ * apploader_unload_app_req - Serial arguments for UNLOAD_APPLICATION command
+ * @app_uuid: nul terminated UUID of the application to unload.
+ *
+ * Unload an application identified by the passed UUID string.
+ *
+ * The response is a &struct apploader_resp with the error code
+ * %APPLOADER_NO_ERROR on success.
+ */
+struct apploader_unload_app_req {
+    char app_uuid[UUID_STR_SIZE];
+} __packed;
+
+/**
  * apploader_resp - Common header for all apploader responses
- * @hdr - header with command value.
- * @error - error code returned by peer; one of &enum apploader_error values.
+ * @hdr: header with command value.
+ * @error: error code returned by peer; one of &enum apploader_error values.
  *
  * This structure is followed by the response-specific payload, if the command
  * has one.
