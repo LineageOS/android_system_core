@@ -151,7 +151,6 @@ cc_defaults {
         cc: [
             "dvander@google.com",
         ],
-        triage_assignee: "waghpawan@google.com",
     },
 }
 
