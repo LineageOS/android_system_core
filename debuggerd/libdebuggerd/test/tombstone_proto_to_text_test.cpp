@@ -76,6 +76,25 @@ class TombstoneProtoToTextTest : public ::testing::Test {
         display_sp));
   }
 
+  void AddMemoryDump(const std::string& name, uint64_t begin_address, uint64_t end_address,
+                     const std::vector<uint64_t>& words) {
+    auto* map = tombstone_->add_memory_mappings();
+    map->set_begin_address(begin_address);
+    map->set_end_address(end_address);
+    map->set_mapping_name(name);
+
+    auto* mem = main_thread_->add_memory_dump();
+    mem->set_register_name("r0");
+    mem->set_mapping_name(name);
+    mem->set_begin_address(begin_address);
+
+    std::string memory_data;
+    for (uint64_t word : words) {
+      memory_data.append(reinterpret_cast<const char*>(&word), sizeof(word));
+    }
+    mem->set_memory(memory_data);
+  }
+
   Thread* main_thread_;
   std::string text_;
   std::unique_ptr<Tombstone> tombstone_;
@@ -322,9 +341,8 @@ TEST_F(TombstoneProtoToTextTest, Backtrace_DisplaySp) {
   frame2->set_file_name("test.so");
 
   ProtoToString(true);
-  EXPECT_MATCH(
-      text_,
-      "      #00 pc 0000000000001000 sp 0000000000002000\\(new map is not rw\\)  test.so");
+  EXPECT_MATCH(text_,
+               "      #00 pc 0000000000001000 sp 0000000000002000\\(new map is not rw\\)  test.so");
 }
 
 TEST_F(TombstoneProtoToTextTest, DisplaySpNote) {
@@ -336,4 +354,65 @@ TEST_F(TombstoneProtoToTextTest, DisplaySpNote) {
   // Verifies that the note is not shown when display_sp is true.
   ProtoToString(true);
   EXPECT_EQ(std::string::npos, text_.find("Note: To display stack pointer information"));
+}
+
+TEST_F(TombstoneProtoToTextTest, memory_dump_mapping_name_pos_1) {
+  // Verify that memory dumping with a value in a map in the first position is displayed properly.
+  AddMemoryDump("/lib/fake.so", 0x1000, 0x2000, {0x1000, 0x0});
+
+  ProtoToString();
+
+  // Verify that the mapping name is printed alongside the memory dump.
+  // (sp) 000000000000001000 000000000000000000 ... [ /lib/fake.so, XXX ]
+  EXPECT_MATCH(text_, R"(.*memory near r0 \(/lib/fake\.so\):)"
+                      R"(\n\s+([0-9a-f]{16}\s+){3}\.{16}\s+\[ /lib/fake\.so,\s*XXX\s*\])");
+}
+
+TEST_F(TombstoneProtoToTextTest, memory_dump_mapping_name_pos_2) {
+  // Verify that memory dumping with a value in a map in the second position is displayed properly.
+  AddMemoryDump("/lib/fake.so", 0x1000, 0x2000, {0x0, 0x1000});
+
+  ProtoToString();
+
+  // Verify that the mapping name is printed alongside the memory dump.
+  // (sp) 000000000000000000 000000000000001000 ... [ XXX, /lib/fake.so ]
+  EXPECT_MATCH(text_, R"(    ([0-9a-f]{16}\s+){3}\.{16}\s+\[\s*XXX,\s*/lib/fake\.so\s*\])");
+}
+
+TEST_F(TombstoneProtoToTextTest, memory_dump_mapping_name_both) {
+  // Verify that memory dumping with a values in a map in both positions is displayed properly.
+  AddMemoryDump("/lib/fake.so", 0x1000, 0x2000, {0x1000, 0x1000});
+
+  ProtoToString();
+
+  // Verify that the mapping name is printed alongside the memory dump.
+  // (sp) 000000000000001000 000000000000001000 ... [ /lib/fake.so , /lib/fake.so ]
+  EXPECT_MATCH(text_,
+               R"(.*memory near r0 \(/lib/fake\.so\):)"
+               R"(\n\s+([0-9a-f]{16}\s+){3}\.{16}\s+\[\s*/lib/fake\.so,\s*/lib/fake\.so\s*\])");
+}
+
+TEST_F(TombstoneProtoToTextTest, memory_dump_mapping_name_none) {
+  // Verify that memory dumping with a value when map did not find a name for either position.
+  AddMemoryDump("/lib/fake.so", 0x1000, 0x2000, {0x0000, 0x0000});
+
+  ProtoToString();
+
+  // Verify that the mapping name is printed alongside the memory dump.
+  // (sp) 000000000000001000 000000000000001000 ... [ XXX , XXX ]
+  EXPECT_MATCH(text_, R"(.*memory near r0 \(/lib/fake\.so\):)"
+                      R"(\n\s+([0-9a-f]{16}\s+){3}\.{16}\s+\[\s*XXX,\s*XXX\s*\])");
+}
+
+TEST_F(TombstoneProtoToTextTest, memory_dump_mapping_name_anonyous) {
+  // Verify that memory dumping with a value in a map with an anonyous name is displayed properly.
+  AddMemoryDump("", 0x1000, 0x2000, {0x1000, 0x0000});
+
+  ProtoToString();
+
+  // Verify that the mapping name is printed alongside the memory dump.
+  // (sp) 000000000000001000 000000000000001000 ... [ anonyous_0000000000001000, XXX ]
+  EXPECT_MATCH(text_,
+               R"(.*memory near r0:)"
+               R"(\n\s+([0-9a-f]{16}\s+){3}\.{16}\s+\[\s*anonyous_0000000000001000,\s*XXX\s*\])");
 }
