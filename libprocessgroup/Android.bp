@@ -64,14 +64,8 @@ cc_library {
         "//apex_available:anyapex",
     ],
     min_sdk_version: "29",
-    target: {
-        android_x86: {
-            version_script: "libprocessgroup.32bit.map",
-        },
-        android_arm: {
-            version_script: "libprocessgroup.32bit.map",
-        },
-        linux_glibc_x86: {
+    multilib: {
+        lib32: {
             version_script: "libprocessgroup.32bit.map",
         },
     },
