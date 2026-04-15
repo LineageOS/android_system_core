@@ -152,7 +152,7 @@ Tests init script(s) for correctness.
 
 Generic options:
   -p FILE                     Search this passwd file for users and groups.
-  --property_contexts=FILE    Use this file for property_contexts.
+  --property-contexts=FILE    Use this file for property_contexts.
 
 Single script mode options:
   [init rc file]              Positional argument; test this init script.
