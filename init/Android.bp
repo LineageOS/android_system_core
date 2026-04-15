@@ -66,8 +66,7 @@ init_device_sources = [
     "bootchart.cpp",
     "builtins.cpp",
     "coldboot.cpp",
-    "coldboot_runner_subprocess.cpp",
-    "coldboot_runner_thread_pool.cpp",
+    "coldboot_runner.cpp",
     "devices.cpp",
     "firmware_handler.cpp",
     "first_stage_console.cpp",
@@ -251,7 +250,6 @@ cc_defaults {
     },
     static_libs: [
         "libinit_flags",
-        "libueventd_flags",
     ],
 
     target: {
@@ -794,18 +792,6 @@ phony {
         true: [],
         default: ["init_first_stage"],
     }),
-}
-
-aconfig_declarations {
-    name: "ueventd_flags",
-    package: "com.android.ueventd.flags",
-    srcs: ["ueventd.aconfig"],
-    container: "system",
-}
-
-cc_aconfig_library {
-    name: "libueventd_flags",
-    aconfig_declarations: "ueventd_flags",
 }
 
 aconfig_declarations {

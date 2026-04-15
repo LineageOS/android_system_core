@@ -17,7 +17,6 @@
 #pragma once
 
 #include <memory>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -34,45 +33,14 @@ void RestoreconRecurse(const std::string& dir);
 
 class ColdbootRunner {
   public:
-    virtual ~ColdbootRunner() = default;
-    virtual void StartInBackground() = 0;
-    virtual void Wait() = 0;
-};
+    ColdbootRunner(unsigned int num_threads, const std::vector<Uevent>& uevent_queue,
+                   const std::vector<std::shared_ptr<UeventHandler>>& uevent_handlers,
+                   bool enable_parallel_restorecon,
+                   const std::vector<std::string>& restorecon_queue);
 
-class ColdbootRunnerSubprocess : public ColdbootRunner {
-  public:
-    ColdbootRunnerSubprocess(unsigned int num_handler_processes,
-                             const std::vector<Uevent>& uevent_queue,
-                             const std::vector<std::shared_ptr<UeventHandler>>& uevent_handlers,
-                             bool enable_parallel_restorecon,
-                             const std::vector<std::string>& restorecon_queue);
+    void StartInBackground();
 
-    void StartInBackground() override;
-    void Wait() override;
-
-  private:
-    void UeventHandlerMain(unsigned int process_num, unsigned int total_processes);
-
-    void RestoreConHandler(unsigned int process_num, unsigned int total_processes);
-
-    unsigned int num_handler_subprocesses_;
-    const std::vector<Uevent>& uevent_queue_;
-    const std::vector<std::shared_ptr<UeventHandler>>& uevent_handlers_;
-    bool enable_parallel_restorecon_;
-    const std::vector<std::string>& restorecon_queue_;
-    std::set<pid_t> subprocess_pids_;
-};
-
-class ColdbootRunnerThreadPool : public ColdbootRunner {
-  public:
-    ColdbootRunnerThreadPool(unsigned int num_threads, const std::vector<Uevent>& uevent_queue,
-                             const std::vector<std::shared_ptr<UeventHandler>>& uevent_handlers,
-                             bool enable_parallel_restorecon,
-                             const std::vector<std::string>& restorecon_queue);
-
-    void StartInBackground() override;
-
-    void Wait() override;
+    void Wait();
 
   private:
     const std::vector<Uevent>& uevent_queue_;
