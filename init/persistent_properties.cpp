@@ -133,7 +133,7 @@ Result<std::string> ReadPersistentPropertyFile() {
         unlink(temp_filename.c_str());
     }
     auto file_contents = ReadFile(persistent_property_filename);
-    if (!file_contents.ok()) {
+    if (!file_contents.has_value()) {
         return Error() << "Unable to read persistent property file: " << file_contents.error();
     }
     return *file_contents;
@@ -157,10 +157,10 @@ Result<PersistentProperties> ParsePersistentPropertyFile(const std::string& file
 
 Result<PersistentProperties> LoadPersistentPropertyFile() {
     auto file_contents = ReadPersistentPropertyFile();
-    if (!file_contents.ok()) return file_contents.error();
+    if (!file_contents.has_value()) return file_contents.error();
 
     auto persistent_properties = ParsePersistentPropertyFile(*file_contents);
-    if (!persistent_properties.ok()) {
+    if (!persistent_properties.has_value()) {
         // If the file cannot be parsed in either format, then we don't have any recovery
         // mechanisms, so we delete it to allow for future writes to take place successfully.
         unlink(persistent_property_filename.c_str());
@@ -228,7 +228,7 @@ PersistentProperties LoadPersistentPropertiesFromMemory() {
 void WritePersistentProperty(const std::string& name, const std::string& value) {
     auto persistent_properties = LoadPersistentPropertyFile();
 
-    if (!persistent_properties.ok()) {
+    if (!persistent_properties.has_value()) {
         LOG(ERROR) << "Recovering persistent properties from memory: "
                    << persistent_properties.error();
         persistent_properties = LoadPersistentPropertiesFromMemory();
@@ -246,7 +246,7 @@ void WritePersistentProperty(const std::string& name, const std::string& value) 
         AddPersistentProperty(name, value, &persistent_properties.value());
     }
 
-    if (auto result = WritePersistentPropertyFile(*persistent_properties); !result.ok()) {
+    if (auto result = WritePersistentPropertyFile(*persistent_properties); !result.has_value()) {
         LOG(ERROR) << "Could not store persistent property: " << result.error();
     }
 }
@@ -254,16 +254,16 @@ void WritePersistentProperty(const std::string& name, const std::string& value) 
 PersistentProperties LoadPersistentProperties() {
     auto persistent_properties = LoadPersistentPropertyFile();
 
-    if (!persistent_properties.ok()) {
+    if (!persistent_properties.has_value()) {
         LOG(ERROR) << "Could not load single persistent property file, trying legacy directory: "
                    << persistent_properties.error();
         persistent_properties = LoadLegacyPersistentProperties();
-        if (!persistent_properties.ok()) {
+        if (!persistent_properties.has_value()) {
             LOG(ERROR) << "Unable to load legacy persistent properties: "
                        << persistent_properties.error();
             return {};
         }
-        if (auto result = WritePersistentPropertyFile(*persistent_properties); result.ok()) {
+        if (auto result = WritePersistentPropertyFile(*persistent_properties); result.has_value()) {
             RemoveLegacyPersistentPropertyFiles();
         } else {
             LOG(ERROR) << "Unable to write single persistent property file: " << result.error();
@@ -314,7 +314,7 @@ PersistentProperties LoadPersistentProperties() {
 
     // write current updated persist prop file
     auto result = WritePersistentPropertyFile(updated_persistent_properties);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         LOG(ERROR) << "Could not store persistent property: " << result.error();
     }
 

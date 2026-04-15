@@ -164,10 +164,10 @@ void WaitToBeReaped(int sigchld_fd, const std::vector<pid_t>& pids,
     Timer t;
     Epoll epoll;
     if (sigchld_fd >= 0) {
-        if (auto result = epoll.Open(); result.ok()) {
+        if (auto result = epoll.Open(); result.has_value()) {
             result =
                     epoll.RegisterHandler(sigchld_fd, [sigchld_fd]() { HandleSignal(sigchld_fd); });
-            if (!result.ok()) {
+            if (!result.has_value()) {
                 LOG(WARNING) << __func__
                              << " RegisterHandler() failed. Falling back to sleep_for(): "
                              << result.error();
@@ -184,7 +184,7 @@ void WaitToBeReaped(int sigchld_fd, const std::vector<pid_t>& pids,
     while (!alive_pids.empty() && t.duration() < timeout) {
         if (sigchld_fd >= 0) {
             auto result = epoll.Wait(std::max(timeout - t.duration(), 0ms));
-            if (result.ok()) {
+            if (result.has_value()) {
                 ReapAndRemove(alive_pids);
                 continue;
             } else {

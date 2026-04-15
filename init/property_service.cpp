@@ -384,7 +384,7 @@ static std::optional<uint32_t> PropertySet(const std::string& name, const std::s
         return {PROP_ERROR_INVALID_NAME};
     }
 
-    if (auto result = IsLegalPropertyValue(name, value); !result.ok()) {
+    if (auto result = IsLegalPropertyValue(name, value); !result.has_value()) {
         *error = result.error().message();
         return {PROP_ERROR_INVALID_VALUE};
     }
@@ -756,13 +756,13 @@ static void LoadProperties(char* data, const char* filter, const char* filename,
             std::string raw_filename(fn);
             auto expanded_filename = ExpandProps(raw_filename);
 
-            if (!expanded_filename.ok()) {
+            if (!expanded_filename.has_value()) {
                 LOG(ERROR) << "Could not expand filename ': " << expanded_filename.error();
                 continue;
             }
 
             if (auto res = load_properties_from_file(expanded_filename->c_str(), key, properties);
-                !res.ok()) {
+                !res.has_value()) {
                 LOG(WARNING) << res.error();
             }
         } else {
@@ -793,7 +793,7 @@ static void LoadProperties(char* data, const char* filter, const char* filename,
             ucred cr = {.pid = 1, .uid = 0, .gid = 0};
 
             auto expanded_value = ExpandProps(value);
-            if (!expanded_value.ok()) {
+            if (!expanded_value.has_value()) {
                 LOG(ERROR) << "Could not expand value for property '" << key
                            << "': " << expanded_value.error();
                 continue;
@@ -824,7 +824,7 @@ static Result<void> load_properties_from_file(const char* filename, const char* 
                                               std::map<std::string, std::string>* properties) {
     Timer t;
     auto file_contents = ReadFile(filename);
-    if (!file_contents.ok()) {
+    if (!file_contents.has_value()) {
         return Error() << "Couldn't load property file '" << filename
                        << "': " << file_contents.error();
     }
@@ -841,7 +841,7 @@ static void LoadPropertiesFromSecondStageRes(std::map<std::string, std::string>*
         CHECK(errno == ENOENT) << "Cannot access " << prop << ": " << strerror(errno);
         return;
     }
-    if (auto res = load_properties_from_file(prop.c_str(), nullptr, properties); !res.ok()) {
+    if (auto res = load_properties_from_file(prop.c_str(), nullptr, properties); !res.has_value()) {
         LOG(WARNING) << res.error();
     }
 }
@@ -1153,7 +1153,7 @@ void PropertyLoadBootDefaults() {
 
     if (IsRecoveryMode()) {
         if (auto res = load_properties_from_file("/prop.default", nullptr, &properties);
-            !res.ok()) {
+            !res.has_value()) {
             LOG(ERROR) << res.error();
         }
     }
@@ -1164,7 +1164,7 @@ void PropertyLoadBootDefaults() {
     const auto load_properties_from_partition = [&properties](const std::string& partition,
                                                               int support_legacy_path_until) {
         auto path = "/" + partition + "/etc/build.prop";
-        if (load_properties_from_file(path.c_str(), nullptr, &properties).ok()) {
+        if (load_properties_from_file(path.c_str(), nullptr, &properties).has_value()) {
             return;
         }
         // To read ro.<partition>.build.version.sdk, temporarily load the legacy paths into a
@@ -1205,7 +1205,7 @@ void PropertyLoadBootDefaults() {
 
     // system should have build.prop, unlike the other partitions
     if (auto res = load_properties_from_file("/system/build.prop", nullptr, &properties);
-        !res.ok()) {
+        !res.has_value()) {
         LOG(WARNING) << res.error();
     }
 
@@ -1225,7 +1225,7 @@ void PropertyLoadBootDefaults() {
     if (access(kDebugRamdiskProp, R_OK) == 0) {
         LOG(INFO) << "Loading " << kDebugRamdiskProp;
         if (auto res = load_properties_from_file(kDebugRamdiskProp, nullptr, &properties);
-            !res.ok()) {
+            !res.has_value()) {
             LOG(WARNING) << res.error();
         }
     }
@@ -1432,7 +1432,7 @@ void PropertyInit() {
 
 static void HandleInitSocket() {
     auto message = ReadMessage(init_socket);
-    if (!message.ok()) {
+    if (!message.has_value()) {
         LOG(ERROR) << "Could not read message from init_dedicated_recv_socket: " << message.error();
         return;
     }
@@ -1470,24 +1470,25 @@ static void HandleInitSocket() {
 
 static void PropertyServiceThread(int fd, bool listen_init) {
     Epoll epoll;
-    if (auto result = epoll.Open(); !result.ok()) {
+    if (auto result = epoll.Open(); !result.has_value()) {
         LOG(FATAL) << result.error();
     }
 
     if (auto result = epoll.RegisterHandler(fd, std::bind(handle_property_set_fd, fd));
-        !result.ok()) {
+        !result.has_value()) {
         LOG(FATAL) << result.error();
     }
 
     if (listen_init) {
-        if (auto result = epoll.RegisterHandler(init_socket, HandleInitSocket); !result.ok()) {
+        if (auto result = epoll.RegisterHandler(init_socket, HandleInitSocket);
+            !result.has_value()) {
             LOG(FATAL) << result.error();
         }
     }
 
     while (true) {
         auto epoll_result = epoll.Wait(std::nullopt);
-        if (!epoll_result.ok()) {
+        if (!epoll_result.has_value()) {
             LOG(ERROR) << epoll_result.error();
         }
     }
@@ -1536,7 +1537,7 @@ void StartThread(const char* name, int mode, int gid, std::thread& t, bool liste
     if (auto result = CreateSocket(name, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK,
                                    /*passcred=*/false, /*should_listen=*/false, mode, /*uid=*/0,
                                    /*gid=*/gid, /*socketcon=*/{});
-        result.ok()) {
+        result.has_value()) {
         fd = *result;
     } else {
         LOG(FATAL) << "start_property_service socket creation failed: " << result.error();

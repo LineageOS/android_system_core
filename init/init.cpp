@@ -158,7 +158,8 @@ static void InstallInitNotifier(Epoll* epoll) {
         TEMP_FAILURE_RETRY(read(wake_main_thread_fd, &counter, sizeof(counter)));
     };
 
-    if (auto result = epoll->RegisterHandler(wake_main_thread_fd, clear_eventfd); !result.ok()) {
+    if (auto result = epoll->RegisterHandler(wake_main_thread_fd, clear_eventfd);
+        !result.has_value()) {
         LOG(FATAL) << result.error();
     }
 }
@@ -413,7 +414,7 @@ static std::optional<boot_clock::time_point> HandleProcessActions() {
 
         auto restart_time = s->time_started() + s->restart_period();
         if (boot_clock::now() > restart_time) {
-            if (auto result = s->Start(); !result.ok()) {
+            if (auto result = s->Start(); !result.has_value()) {
                 LOG(ERROR) << "Could not restart process '" << s->name() << "': " << result.error();
             }
         } else {
@@ -507,11 +508,11 @@ static Result<void> UpdateApexLinkerConfig(const std::string& apex_name) {
 }
 
 static Result<void> DoLoadApex(const std::string& apex_name) {
-    if (auto result = ParseRcScriptsFromApex(apex_name); !result.ok()) {
+    if (auto result = ParseRcScriptsFromApex(apex_name); !result.has_value()) {
         return result.error();
     }
 
-    if (auto result = UpdateApexLinkerConfig(apex_name); !result.ok()) {
+    if (auto result = UpdateApexLinkerConfig(apex_name); !result.has_value()) {
         return result.error();
     }
 
@@ -566,7 +567,7 @@ static bool HandleControlMessage(std::string_view message, const std::string& na
 
     auto action = message;
     if (ConsumePrefix(&action, "apex_")) {
-        if (auto result = HandleApexControlMessage(action, name, message); !result.ok()) {
+        if (auto result = HandleApexControlMessage(action, name, message); !result.has_value()) {
             LOG(ERROR) << "Control message: Could not ctl." << message << " for '" << name
                        << "' from pid: " << from_pid << " (" << process_cmdline
                        << "): " << result.error();
@@ -598,7 +599,7 @@ static bool HandleControlMessage(std::string_view message, const std::string& na
     }
     const auto& function = it->second;
 
-    if (auto result = function(service); !result.ok()) {
+    if (auto result = function(service); !result.has_value()) {
         LOG(ERROR) << "Control message: Could not ctl." << message << " for '" << name
                    << "' from pid: " << from_pid << " (" << process_cmdline
                    << "): " << result.error();
@@ -829,13 +830,13 @@ static void InstallSignalFdHandler(Epoll* epoll) {
     }
 
     Result<void> cs_result = RegisterSignalFd(epoll, SIGCHLD, Service::GetSigchldFd());
-    if (!cs_result.ok()) {
+    if (!cs_result.has_value()) {
         PLOG(FATAL) << cs_result.error();
     }
 
     if (!IsRebootCapable()) {
         Result<int> cs_result = CreateAndRegisterSignalFd(epoll, SIGTERM);
-        if (!cs_result.ok()) {
+        if (!cs_result.has_value()) {
             PLOG(FATAL) << cs_result.error();
         }
         sigterm_fd = cs_result.value();
@@ -858,7 +859,7 @@ void HandleKeychord(const std::vector<int>& keycodes) {
             found = true;
             LOG(INFO) << "Starting service '" << svc->name() << "' from keychord "
                       << android::base::Join(keycodes, ' ');
-            if (auto result = svc->Start(); !result.ok()) {
+            if (auto result = svc->Start(); !result.has_value()) {
                 LOG(ERROR) << "Could not start service '" << svc->name() << "' from keychord "
                            << android::base::Join(keycodes, ' ') << ": " << result.error();
             }
@@ -933,7 +934,7 @@ static void RecordStageBoottimes(const boot_clock::time_point& second_stage_star
 void SendLoadPersistentPropertiesMessage() {
     auto init_message = InitMessage{};
     init_message.set_load_persistent_properties(true);
-    if (auto result = SendMessage(property_fd, init_message); !result.ok()) {
+    if (auto result = SendMessage(property_fd, init_message); !result.has_value()) {
         LOG(ERROR) << "Failed to send load persistent properties message: " << result.error();
     }
 }
@@ -960,7 +961,7 @@ static Result<void> ConnectEarlyStageSnapuserdAction(const BuiltinArguments& arg
     if (!svc->MarkSocketPersistent("snapuserd")) {
         LOG(FATAL) << "Could not find snapuserd socket in snapuserd_proxy service entry";
     }
-    if (auto result = svc->Start(); !result.ok()) {
+    if (auto result = svc->Start(); !result.has_value()) {
         LOG(FATAL) << "Could not start snapuserd_proxy: " << result.error();
     }
     return {};
@@ -1117,7 +1118,7 @@ int SecondStageMain(int argc, char** argv) {
     // Set init and its forked children's oom_adj.
     if (auto result =
                 WriteFile("/proc/1/oom_score_adj", StringPrintf("%d", DEFAULT_OOM_SCORE_ADJUST));
-        !result.ok()) {
+        !result.has_value()) {
         LOG(ERROR) << "Unable to write " << DEFAULT_OOM_SCORE_ADJUST
                    << " to /proc/1/oom_score_adj: " << result.error();
     }
@@ -1157,7 +1158,7 @@ int SecondStageMain(int argc, char** argv) {
     SelinuxRestoreContext();
 
     Epoll epoll;
-    if (auto result = epoll.Open(); !result.ok()) {
+    if (auto result = epoll.Open(); !result.has_value()) {
         PLOG(FATAL) << result.error();
     }
 
@@ -1341,7 +1342,7 @@ int SecondStageMain(int argc, char** argv) {
             mallopt(M_PURGE_ALL, 0);
         }
         auto epoll_result = epoll.Wait(epoll_timeout);
-        if (!epoll_result.ok()) {
+        if (!epoll_result.has_value()) {
             LOG(ERROR) << epoll_result.error();
         }
         if (!IsShuttingDown()) {

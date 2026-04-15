@@ -111,14 +111,14 @@ Result<void> ParseTriggers(const std::vector<std::string>& args, Subcontext* sub
 
         if (!args[i].compare(0, prop_str.length(), prop_str)) {
             if (auto result = ParsePropertyTrigger(args[i], subcontext, property_triggers);
-                !result.ok()) {
+                !result.has_value()) {
                 return result;
             }
         } else {
             if (!event_trigger->empty()) {
                 return Error() << "multiple event triggers are not allowed";
             }
-            if (auto result = ValidateEventTrigger(args[i]); !result.ok()) {
+            if (auto result = ValidateEventTrigger(args[i]); !result.has_value()) {
                 return result;
             }
 
@@ -156,7 +156,7 @@ Result<void> ActionParser::ParseSection(std::vector<std::string>&& args,
 
     if (auto result =
                 ParseTriggers(triggers, action_subcontext, &event_trigger, &property_triggers);
-        !result.ok()) {
+        !result.has_value()) {
         return Error() << "ParseTriggers() failed: " << result.error();
     }
 

@@ -75,7 +75,7 @@ void LaunchFirstStageSnapuserd(bool use_ublk) {
     // first_stage_mount there is no sepolicy loaded. Once sepolicy is loaded,
     // we bypass the socket entirely.
     auto socket = socket_desc.Create(kSnapuserdSocketLabel);
-    if (!socket.ok()) {
+    if (!socket.has_value()) {
         LOG(FATAL) << "Could not create snapuserd socket: " << socket.error();
     }
 

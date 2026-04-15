@@ -75,7 +75,7 @@ void ServiceList::StartDelayedServices() {
             LOG(ERROR) << "delayed service '" << name << "' could not be found.";
             continue;
         }
-        if (auto result = service->Start(); !result.ok()) {
+        if (auto result = service->Start(); !result.has_value()) {
             LOG(ERROR) << result.error().message();
         }
     }

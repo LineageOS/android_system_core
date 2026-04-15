@@ -34,7 +34,7 @@ enum class FastbootError {
 
 template <typename T, typename U>
 inline T Expect(Result<T, U> r) {
-    if (r.ok()) {
+    if (r.has_value()) {
         return r.value();
     }
 
