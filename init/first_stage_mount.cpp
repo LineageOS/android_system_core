@@ -41,8 +41,8 @@
 #include <fs_mgr_dm_linear.h>
 #include <liblp/liblp.h>
 
-#include "block_dev_initializer.h"
 #include "devices.h"
+#include "first_stage_device_initializer.h"
 #include "result.h"
 #include "switch_root.h"
 #include "uevent.h"
@@ -116,7 +116,7 @@ static bool IsMicrodroidStrictBoot() {
 }
 
 bool FirstStageMount::InitDevices() {
-    if (!block_dev_init_.InitBootDevicesFromPartUuid()) {
+    if (!first_stage_dev_init_.InitBootDevicesFromPartUuid()) {
         return false;
     }
 
@@ -133,7 +133,7 @@ bool FirstStageMount::InitDevices() {
 
     if (IsMicrodroid() && android::virtualization::IsOpenDiceChangesFlagEnabled()) {
         if (IsMicrodroidStrictBoot()) {
-            if (!block_dev_init_.InitPlatformDevice("open-dice0")) {
+            if (!first_stage_dev_init_.InitPlatformDevice("open-dice0")) {
                 return false;
             }
         }
@@ -148,7 +148,7 @@ bool FirstStageMount::InitDevices() {
     }
 
     if constexpr (com::android::apex::flags::mount_before_data()) {
-        block_dev_init_.InitLoopDevices();
+        first_stage_dev_init_.InitLoopDevices();
     }
 
     return true;
@@ -174,13 +174,13 @@ void FirstStageMount::GetSuperDeviceName(std::set<std::string>* devices) {
 // Found partitions will then be removed from it for the subsequent member
 // function to check which devices are NOT created.
 bool FirstStageMount::InitRequiredDevices(std::set<std::string> devices) {
-    if (!block_dev_init_.InitDeviceMapper()) {
+    if (!first_stage_dev_init_.InitDeviceMapper()) {
         return false;
     }
     if (devices.empty()) {
         return true;
     }
-    return block_dev_init_.InitDevices(std::move(devices));
+    return first_stage_dev_init_.InitDevices(std::move(devices));
 }
 
 bool FirstStageMount::MountPartition(const Fstab::iterator& begin, bool erase_same_mounts,
@@ -198,7 +198,7 @@ bool FirstStageMount::MountPartition(const Fstab::iterator& begin, bool erase_sa
         if (!fs_mgr_update_logical_partition(&(*begin))) {
             return false;
         }
-        if (!block_dev_init_.InitDmDevice(begin->blk_device)) {
+        if (!first_stage_dev_init_.InitDmDevice(begin->blk_device)) {
             return false;
         }
     }
@@ -529,7 +529,7 @@ bool FirstStageMount::SetUpDmVerity(FstabEntry* fstab_entry) {
             // The exact block device name (fstab_rec->blk_device) is changed to
             // "/dev/block/dm-XX". Needs to create it because ueventd isn't started in init
             // first stage.
-            return block_dev_init_.InitDmDevice(fstab_entry->blk_device);
+            return first_stage_dev_init_.InitDmDevice(fstab_entry->blk_device);
         default:
             return false;
     }
