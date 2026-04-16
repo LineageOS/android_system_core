@@ -284,8 +284,9 @@ class TaskProfiles {
     std::map<std::string, std::unique_ptr<IProfileAttribute>, std::less<>> attributes_;
 };
 
-std::string ConvertUidToPath(const char* root_cgroup_path, uid_t uid, bool v2_path);
-std::string ConvertUidPidToPath(const char* root_cgroup_path, uid_t uid, pid_t pid, bool v2_path);
-std::string GetPathForCloneInto(const char* root_cgroup_path, uid_t uid, pid_t zygote_pid,
-                                uint64_t start_seq);
+std::string BuildCgroupUidDirPath(const char* root_cgroup_path, uid_t uid, bool v2_path);
+std::string GetCgroupPath(const char* root_cgroup_path, uid_t uid, pid_t pid, bool v2_path);
+std::string NewCgroupForCloneInto(const char* root_cgroup_path, uid_t uid, pid_t zygote_pid,
+                                  uint64_t start_seq);
+std::string NewCgroupForProcess(const char* root_cgroup_path, uid_t uid, pid_t pid, bool v2_path);
 std::string JoinPathForCloneInto(const char* uid_path, pid_t zygote_pid, uint64_t start_seq);
