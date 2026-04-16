@@ -247,7 +247,7 @@ bool OpenSplitPolicy(PolicyFile* policy_file) {
     // use_userdebug_policy requires compiling sepolicy with userdebug_plat_sepolicy.cil.
     // Thus it cannot use the precompiled policy from vendor image.
     if (!use_userdebug_policy) {
-        if (auto res = FindPrecompiledSplitPolicy(); res.ok()) {
+        if (auto res = FindPrecompiledSplitPolicy(); res.has_value()) {
             unique_fd fd(open(res->c_str(), O_RDONLY | O_CLOEXEC | O_BINARY));
             if (fd != -1) {
                 policy_file->fd = std::move(fd);

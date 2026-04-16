@@ -271,13 +271,13 @@ int main(int argc, char** argv) {
     }
 
     auto interface_inheritance_hierarchy_map = ReadInterfaceInheritanceHierarchy();
-    if (!interface_inheritance_hierarchy_map.ok()) {
+    if (!interface_inheritance_hierarchy_map.has_value()) {
         LOG(ERROR) << interface_inheritance_hierarchy_map.error();
         return EXIT_FAILURE;
     }
     SetKnownInterfaces(*interface_inheritance_hierarchy_map);
 
-    if (auto result = InitializeHostPropertyInfoArea(property_infos); !result.ok()) {
+    if (auto result = InitializeHostPropertyInfoArea(property_infos); !result.has_value()) {
         LOG(ERROR) << result.error();
         return EXIT_FAILURE;
     }
@@ -325,7 +325,7 @@ int main(int argc, char** argv) {
     for (const auto& service : sl) {
         if (const auto& result = CheckInterfaceInheritanceHierarchy(
                     service->interfaces(), *interface_inheritance_hierarchy_map);
-            !result.ok()) {
+            !result.has_value()) {
             LOG(ERROR) << service->filename() << ": invalid interface in service '"
                        << service->name() << "': " << result.error();
             return EXIT_FAILURE;

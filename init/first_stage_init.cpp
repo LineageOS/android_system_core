@@ -327,7 +327,7 @@ static void MaybeResumeFromHibernation(const std::string& bootconfig) {
 
 static std::unique_ptr<FirstStageMount> CreateFirstStageMount(const std::string& cmdline) {
     auto ret = FirstStageMount::Create(cmdline);
-    if (ret.ok()) {
+    if (ret.has_value()) {
         return std::move(*ret);
     } else {
         LOG(ERROR) << "Failed to create FirstStageMount : " << ret.error();

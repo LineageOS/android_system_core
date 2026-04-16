@@ -41,7 +41,7 @@ static Result<Fstab> ReadFirstStageFstabMicrodroid(const std::string& cmdline) {
 
 Result<std::unique_ptr<FirstStageMount>> FirstStageMount::Create(const std::string& cmdline) {
     Result<Fstab> fstab = ReadFirstStageFstabMicrodroid(cmdline);
-    if (!fstab.ok()) {
+    if (!fstab.has_value()) {
         return fstab.error();
     }
 

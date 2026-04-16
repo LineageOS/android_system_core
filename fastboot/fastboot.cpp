@@ -359,7 +359,7 @@ static std::unique_ptr<Transport> open_device(const char* local_serial, bool wai
 
     std::unique_ptr<Transport> transport;
     while (true) {
-        if (network_serial.ok()) {
+        if (network_serial.has_value()) {
             std::string error;
             if (network_serial->protocol == Socket::Protocol::kTcp) {
                 transport = tcp::Connect(network_serial->address, network_serial->port, &error);
@@ -1535,7 +1535,7 @@ static std::string repack_ramdisk(const char* pname, struct fastboot_buffer* buf
     auto repack_res = replace_vendor_ramdisk(vendor_boot, vendor_boot_size, ramdisk, buf->fd,
                                              static_cast<uint64_t>(buf->sz), dtb_buf.fd,
                                              static_cast<uint64_t>(dtb_buf.sz));
-    if (!repack_res.ok()) {
+    if (!repack_res.has_value()) {
         die("%s", repack_res.error().message().c_str());
     }
 

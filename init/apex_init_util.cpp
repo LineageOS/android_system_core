@@ -133,7 +133,7 @@ static Result<void> ParseRcScripts(const std::vector<std::string>& files) {
     for (const auto& c : filtered) {
         auto result = parser.ParseConfigFile(c);
         // We should handle other config files even when there's an error.
-        if (!result.ok()) {
+        if (!result.has_value()) {
             errors.push_back(result.error().message());
         }
     }

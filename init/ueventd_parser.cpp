@@ -263,7 +263,7 @@ Result<void> SubsystemParser::ParseLineSection(std::vector<std::string>&& args, 
 
     auto parser = parser_map.Find(args);
 
-    if (!parser.ok()) return Error() << parser.error();
+    if (!parser.has_value()) return Error() << parser.error();
 
     return std::invoke(*parser, this, std::move(args));
 }
