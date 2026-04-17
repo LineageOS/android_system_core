@@ -1034,25 +1034,13 @@ int64_t get_sparse_limit(int64_t size, const FlashingPlan* fp) {
     return 0;
 }
 
-static SparsePtr import_sparse_file_from_fd(int fd, bool crc) {
-    // Duplicate the file descriptor. The sparse file import process might
-    // consume or alter the file offset, so we use a duplicate to avoid
-    // affecting the original fd.
-    unique_fd sparse_fd(dup(fd));
-    if (sparse_fd < 0) {
-        die("Failed to dup fd: %s", strerror(errno));
-    }
-    SparsePtr s(sparse_file_import(sparse_fd.get(), crc, false), sparse_file_destroy);
-    return s;
-}
-
 static bool load_buf_fd(unique_fd fd, struct fastboot_buffer* buf) {
     buf->sz = get_file_size(fd);
     if (buf->sz == -1) {
         return false;
     }
 
-    if (SparsePtr s = import_sparse_file_from_fd(fd.get(), false); s) {
+    if (SparsePtr s(sparse_file_import(fd.get(), false, false), sparse_file_destroy); s) {
         buf->image_size = sparse_file_len(s.get(), false, false);
         if (buf->image_size < 0) {
             LOG(ERROR) << "Could not compute length of sparse file";
@@ -1100,7 +1088,7 @@ static void rewrite_vbmeta_buffer(struct fastboot_buffer* buf, bool vbmeta_in_bo
         if (lseek(buf->fd.get(), 0, SEEK_SET) < 0) {
             die("Failed to reset seek position for vbmeta unsparsing");
         }
-        SparsePtr s = import_sparse_file_from_fd(buf->fd.get(), true);
+        SparsePtr s(sparse_file_import(buf->fd.get(), true, false), sparse_file_destroy);
         if (!s) {
             die("Failed to import sparse vbmeta");
         }
