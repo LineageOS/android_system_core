@@ -21,7 +21,6 @@
 #include <algorithm>
 #include <format>
 #include <functional>
-#include <iterator>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -292,6 +291,7 @@ static void print_thread_memory_dump(CallbackType callback, const Tombstone& tom
                                      const Thread& thread) {
   static constexpr size_t bytes_per_line = 16;
   static_assert(bytes_per_line == kTagGranuleSize);
+
   int word_size = pointer_width(tombstone.arch());
   for (const auto& mem : thread.memory_dump()) {
     CBS("");
@@ -309,7 +309,9 @@ static void print_thread_memory_dump(CallbackType callback, const Tombstone& tom
             static_cast<uint64_t>(mem.arm_mte_metadata().memory_tags()[offset / kTagGranuleSize])
             << 56;
       }
+
       std::string line = std::format("    {:0>{}x}", tagged_addr + offset, word_size * 2);
+      std::string mappings;
 
       size_t bytes = std::min(bytes_per_line, mem.memory().size() - offset);
       for (size_t i = 0; i < bytes; i += word_size) {
@@ -319,7 +321,20 @@ static void print_thread_memory_dump(CallbackType callback, const Tombstone& tom
         memcpy(&word, mem.memory().data() + offset + i, word_size);
 
         line += std::format(" {:0>{}x}", word, word_size * 2);
+
+        mappings += " ";
+        auto map = find_map(tombstone, word);
+        if (map.begin_address() == 0 && map.end_address() == 0) {
+          mappings += "XXX";
+        } else if (map.mapping_name().empty()) {
+          mappings += std::format("anonyous_{:0>{}x}", map.begin_address(), word_size * 2);
+        } else {
+          mappings += map.mapping_name();
+        }
+        mappings += ",";
       }
+
+      mappings.pop_back();  // remove trailling ','
 
       char ascii[bytes_per_line + 1];
 
@@ -333,7 +348,7 @@ static void print_thread_memory_dump(CallbackType callback, const Tombstone& tom
         }
       }
 
-      CBS("{}  {}", line, ascii);
+      CBS("{}  {}  [{} ]", line, ascii, mappings);
     }
   }
 }
