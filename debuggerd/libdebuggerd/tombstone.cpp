@@ -36,6 +36,7 @@
 #include <android-base/unique_fd.h>
 #include <android/log.h>
 #include <async_safe/log.h>
+#include <bionic/malloc.h>
 #include <log/log.h>
 #include <unwindstack/AndroidUnwinder.h>
 #include <unwindstack/Error.h>
@@ -55,7 +56,8 @@ using namespace std::literals::string_literals;
 
 void engrave_tombstone_ucontext(int tombstone_fd, int proto_fd,
                                 const debugger_process_info* debugger_process_info,
-                                siginfo_t* siginfo, ucontext_t* ucontext) {
+                                siginfo_t* siginfo, ucontext_t* ucontext,
+                                const android_mallopt_fault_info_t* fault_info) {
   pid_t uid = getuid();
   pid_t pid = getpid();
   pid_t ppid = getppid();
@@ -129,7 +131,7 @@ void engrave_tombstone_ucontext(int tombstone_fd, int proto_fd,
     return;
   }
 
-  ProcessInfo process_info;
+  ProcessInfo process_info = {};
   process_info.abort_msg_address = reinterpret_cast<uintptr_t>(debugger_process_info->abort_msg);
   process_info.fdsan_table_address =
       reinterpret_cast<uintptr_t>(debugger_process_info->fdsan_table);
@@ -140,19 +142,13 @@ void engrave_tombstone_ucontext(int tombstone_fd, int proto_fd,
   process_info.gwp_asan_metadata =
       reinterpret_cast<uintptr_t>(debugger_process_info->gwp_asan_metadata);
 
-  process_info.scudo_region_info =
-      reinterpret_cast<uintptr_t>(debugger_process_info->scudo_region_info);
-  process_info.scudo_ring_buffer =
-      reinterpret_cast<uintptr_t>(debugger_process_info->scudo_ring_buffer);
-  process_info.scudo_ring_buffer_size = debugger_process_info->scudo_ring_buffer_size;
-  process_info.scudo_stack_depot =
-      reinterpret_cast<uintptr_t>(debugger_process_info->scudo_stack_depot);
-  process_info.scudo_stack_depot_size = debugger_process_info->scudo_stack_depot_size;
-
   if (signal_has_si_addr(siginfo)) {
     process_info.has_fault_address = true;
     process_info.maybe_tagged_fault_address = reinterpret_cast<uintptr_t>(siginfo->si_addr);
     process_info.untagged_fault_address = untag_address(process_info.maybe_tagged_fault_address);
+    if (fault_info != nullptr) {
+      memcpy(process_info.reports, fault_info->reports, sizeof(process_info.reports));
+    }
   }
 
   std::unordered_map<uint64_t, std::string> vmflags;
