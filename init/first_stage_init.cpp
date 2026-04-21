@@ -532,6 +532,12 @@ int FirstStageMain(int argc, char** argv) {
         SwitchRoot("/first_stage_ramdisk");
     }
 
+#ifdef RELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING
+    if (bootconfig.find("androidboot.zapts = \"1\"") != std::string::npos) {
+        setenv("LD_PREPEND_BUNDLES", "1", 1);
+    }
+#endif
+
     if (IsRecoveryMode()) {
         LOG(INFO) << "First stage mount skipped (recovery mode)";
     } else {
