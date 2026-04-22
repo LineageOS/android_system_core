@@ -48,11 +48,6 @@
       "FileV2": "memory.low"
     },
     {
-      "Name": "MemSwappiness",
-      "Controller": "memory",
-      "File": "memory.swappiness"
-    },
-    {
       "Name": "SwapMax",
       "Controller": "memory",
       "File": "memory.swap.max"
@@ -619,15 +614,6 @@
             "Name": "MemSoftLimit",
             "Value": "16M"
           }
-        },
-        {
-          "Name": "SetAttribute",
-          "Params":
-          {
-            "Name": "MemSwappiness",
-            "Value": "150"
-
-          }
         }
       ]
     },
@@ -640,14 +626,6 @@
           {
             "Name": "MemSoftLimit",
             "Value": "512M"
-          }
-        },
-        {
-          "Name": "SetAttribute",
-          "Params":
-          {
-            "Name": "MemSwappiness",
-            "Value": "100"
           }
         }
       ]
