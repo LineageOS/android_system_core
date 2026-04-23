@@ -609,7 +609,6 @@ cc_test {
         "subcontext_test.cpp",
         "thread_pool_test.cpp",
         "tokenizer_test.cpp",
-        "uevent_dependency_graph.cpp",
         "uevent_dependency_graph_test.cpp",
         "ueventd_parser_test.cpp",
         "ueventd_test.cpp",
