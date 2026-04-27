@@ -39,8 +39,11 @@
 #include <vector>
 
 #include <android-base/macros.h>
+#include <android-base/result.h>
 #include <cutils/sockets.h>
 #include <gtest/gtest_prod.h>
+
+using android::base::Result;
 
 // Socket interface to be implemented for each platform.
 class Socket {
@@ -80,19 +83,18 @@ class Socket {
     virtual bool Send(std::vector<cutils_socket_buffer_t> buffers) = 0;
 
     // Waits up to |timeout_ms| to receive up to |length| bytes of data. |timout_ms| of 0 will
-    // block forever. Returns the number of bytes received or -1 on error/timeout; see
-    // ReceiveTimedOut() to distinguish between the two.
-    virtual ssize_t Receive(void* data, size_t length, int timeout_ms) = 0;
+    // block forever. Returns the number of bytes received or an error.
+    virtual Result<size_t> Receive(void* data, size_t length, int timeout_ms) = 0;
 
     // Calls Receive() until exactly |length| bytes have been received or an error occurs.
-    virtual ssize_t ReceiveAll(void* data, size_t length, int timeout_ms);
+    virtual Result<size_t> ReceiveAll(void* data, size_t length, int timeout_ms);
 
     // Returns true if the last Receive() call timed out normally and can be retried; fatal errors
     // or successful reads will return false.
     bool ReceiveTimedOut() { return receive_timed_out_; }
 
-    // Closes the socket. Returns 0 on success, -1 on error.
-    virtual int Close();
+    // Closes the Socket.
+    virtual void Close();
 
     // Accepts an incoming TCP connection. No effect for UDP sockets. Returns a new Socket
     // connected to the client on success, nullptr on failure.

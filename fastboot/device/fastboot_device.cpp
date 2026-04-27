@@ -169,9 +169,10 @@ bool FastbootDevice::WriteStatus(FastbootResult result, const std::string& messa
     memcpy(buf + kResponseReasonSize, message.c_str(), msg_len);
 
     size_t response_len = kResponseReasonSize + msg_len;
-    auto write_ret = this->get_transport()->Write(buf, response_len);
-    if (write_ret != static_cast<ssize_t>(response_len)) {
-        PLOG(ERROR) << "Failed to write " << message;
+    auto write_result = this->get_transport()->Write(buf, response_len);
+    if (!write_result.ok() || *write_result != response_len) {
+        LOG(ERROR) << "Failed to write " << message << ": "
+                   << (write_result.ok() ? "incomplete write" : write_result.error().message());
         return false;
     }
 
@@ -183,15 +184,16 @@ bool FastbootDevice::HandleData(bool read, std::vector<char>* data) {
 }
 
 bool FastbootDevice::HandleData(bool read, char* data, uint64_t size) {
-    auto read_write_data_size = read ? this->get_transport()->Read(data, size)
-                                     : this->get_transport()->Write(data, size);
-    if (read_write_data_size == -1) {
-        LOG(ERROR) << (read ? "read from" : "write to") << " transport failed";
+    auto result = read ? this->get_transport()->Read(data, size)
+                       : this->get_transport()->Write(data, size);
+    if (!result.ok()) {
+        LOG(ERROR) << (read ? "read from" : "write to")
+                   << " transport failed: " << result.error().message();
         return false;
     }
-    if (static_cast<size_t>(read_write_data_size) != size) {
+    if (*result != size) {
         LOG(ERROR) << (read ? "read" : "write") << " expected " << size << " bytes, got "
-                   << read_write_data_size;
+                   << *result;
         return false;
     }
     return true;
@@ -200,11 +202,12 @@ bool FastbootDevice::HandleData(bool read, char* data, uint64_t size) {
 void FastbootDevice::ExecuteCommands() {
     char command[FB_RESPONSE_SZ + 1];
     for (;;) {
-        auto bytes_read = transport_->Read(command, FB_RESPONSE_SZ);
-        if (bytes_read == -1) {
-            PLOG(ERROR) << "Couldn't read command";
+        auto result = transport_->Read(command, FB_RESPONSE_SZ);
+        if (!result.ok()) {
+            LOG(ERROR) << "Couldn't read command: " << result.error().message();
             return;
         }
+        size_t bytes_read = *result;
         if (std::count_if(command, command + bytes_read, iscntrl) != 0) {
             WriteStatus(FastbootResult::FAIL,
                         "Command contains control character");

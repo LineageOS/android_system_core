@@ -25,10 +25,10 @@ class ClientTcpTransport : public Transport {
     ClientTcpTransport();
     ~ClientTcpTransport() override = default;
 
-    ssize_t Read(void* data, size_t len) override;
-    ssize_t Write(const void* data, size_t len) override;
-    int Close() override;
-    int Reset() override;
+    Result<size_t> Read(void* data, size_t len) override;
+    Result<size_t> Write(const void* data, size_t len) override;
+    void Close() override;
+    void Reset() override;
 
   private:
     void ListenFastbootSocket();

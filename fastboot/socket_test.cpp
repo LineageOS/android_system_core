@@ -69,8 +69,8 @@ static bool SendString(Socket* sock, const std::string& message) {
 // was received.
 static bool ReceiveString(Socket* sock, const std::string& message) {
     std::string received(message.length(), '\0');
-    ssize_t bytes = sock->ReceiveAll(&received[0], received.length(), kTestTimeoutMs);
-    return static_cast<size_t>(bytes) == received.length() && received == message;
+    auto result = sock->ReceiveAll(&received[0], received.length(), kTestTimeoutMs);
+    return result.ok() && *result == received.length() && received == message;
 }
 
 // Tests sending packets client -> server, then server -> client.
@@ -95,17 +95,17 @@ TEST(SocketTest, TestReceiveTimeout) {
     for (Socket::Protocol protocol : {Socket::Protocol::kUdp, Socket::Protocol::kTcp}) {
         ASSERT_TRUE(MakeConnectedSockets(protocol, &server, &client));
 
-        EXPECT_EQ(-1, server->Receive(buffer, sizeof(buffer), kShortTimeoutMs));
+        EXPECT_FALSE(server->Receive(buffer, sizeof(buffer), kShortTimeoutMs).ok());
         EXPECT_TRUE(server->ReceiveTimedOut());
 
-        EXPECT_EQ(-1, client->Receive(buffer, sizeof(buffer), kShortTimeoutMs));
+        EXPECT_FALSE(client->Receive(buffer, sizeof(buffer), kShortTimeoutMs).ok());
         EXPECT_TRUE(client->ReceiveTimedOut());
     }
 
     // UDP will wait for timeout if the other side closes.
     ASSERT_TRUE(MakeConnectedSockets(Socket::Protocol::kUdp, &server, &client));
-    EXPECT_EQ(0, server->Close());
-    EXPECT_EQ(-1, client->Receive(buffer, sizeof(buffer), kShortTimeoutMs));
+    server->Close();
+    EXPECT_FALSE(client->Receive(buffer, sizeof(buffer), kShortTimeoutMs).ok());
     EXPECT_TRUE(client->ReceiveTimedOut());
 }
 
@@ -116,19 +116,21 @@ TEST(SocketTest, TestReceiveFailure) {
     for (Socket::Protocol protocol : {Socket::Protocol::kUdp, Socket::Protocol::kTcp}) {
         ASSERT_TRUE(MakeConnectedSockets(protocol, &server, &client));
 
-        EXPECT_EQ(0, server->Close());
-        EXPECT_EQ(-1, server->Receive(buffer, sizeof(buffer), kTestTimeoutMs));
+        server->Close();
+        EXPECT_FALSE(server->Receive(buffer, sizeof(buffer), kTestTimeoutMs).ok());
         EXPECT_FALSE(server->ReceiveTimedOut());
 
-        EXPECT_EQ(0, client->Close());
-        EXPECT_EQ(-1, client->Receive(buffer, sizeof(buffer), kTestTimeoutMs));
+        client->Close();
+        EXPECT_FALSE(client->Receive(buffer, sizeof(buffer), kTestTimeoutMs).ok());
         EXPECT_FALSE(client->ReceiveTimedOut());
     }
 
     // TCP knows right away when the other side closes and returns 0 to indicate EOF.
     ASSERT_TRUE(MakeConnectedSockets(Socket::Protocol::kTcp, &server, &client));
-    EXPECT_EQ(0, server->Close());
-    EXPECT_EQ(0, client->Receive(buffer, sizeof(buffer), kTestTimeoutMs));
+    server->Close();
+    auto result = client->Receive(buffer, sizeof(buffer), kTestTimeoutMs);
+    EXPECT_TRUE(result.ok());
+    EXPECT_EQ(0U, *result);
     EXPECT_FALSE(client->ReceiveTimedOut());
 }
 
@@ -160,13 +162,14 @@ TEST(SocketTest, TestUdpReceiveOverflow) {
 
     EXPECT_TRUE(SendString(client.get(), "1234567890"));
 
-    // This behaves differently on different systems, either truncating the packet or returning -1.
+    // This behaves differently on different systems, either truncating the packet or returning
+    // an error.
     char buffer[5];
-    ssize_t bytes = server->Receive(buffer, 5, kTestTimeoutMs);
-    if (bytes == 5) {
+    auto result = server->Receive(buffer, 5, kTestTimeoutMs);
+    if (result.ok() && *result == 5) {
         EXPECT_EQ(0, memcmp(buffer, "12345", 5));
     } else {
-        EXPECT_EQ(-1, bytes);
+        EXPECT_FALSE(result.ok());
     }
 }
 

@@ -26,10 +26,10 @@
 
 class MockTransport : public Transport {
   public:
-    MOCK_METHOD(ssize_t, Read, (void* data, size_t len), (override));
-    MOCK_METHOD(ssize_t, Write, (const void* data, size_t len), (override));
-    MOCK_METHOD(int, Close, (), (override));
-    MOCK_METHOD(int, Reset, (), (override));
+    MOCK_METHOD(Result<size_t>, Read, (void* data, size_t len), (override));
+    MOCK_METHOD(Result<size_t>, Write, (const void* data, size_t len), (override));
+    MOCK_METHOD(void, Close, (), (override));
+    MOCK_METHOD(void, Reset, (), (override));
 };
 
 class RawDataMatcher {
@@ -59,7 +59,7 @@ static inline ::testing::PolymorphicMatcher<RawDataMatcher> RawData(T data) {
 }
 
 static inline auto CopyData(const char* source) {
-    return [source](void* buffer, size_t size) -> ssize_t {
+    return [source](void* buffer, size_t size) -> Result<size_t> {
         size_t to_copy = std::min(size, strlen(source));
         memcpy(buffer, source, to_copy);
         return to_copy;

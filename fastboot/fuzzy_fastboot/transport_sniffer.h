@@ -70,10 +70,10 @@ class TransportSniffer : public Transport {
     TransportSniffer(std::unique_ptr<Transport> transport, const int serial_fd = 0);
     ~TransportSniffer() override;
 
-    virtual ssize_t Read(void* data, size_t len) override;
-    virtual ssize_t Write(const void* data, size_t len) override;
-    virtual int Close() override final;  // note usage in destructor
-    virtual int Reset() override;
+    virtual Result<size_t> Read(void* data, size_t len) override;
+    virtual Result<size_t> Write(const void* data, size_t len) override;
+    virtual void Close() override final;  // note usage in destructor
+    virtual void Reset() override;
 
     const std::vector<Event> Transfers();
     std::string CreateTrace();

@@ -57,8 +57,8 @@ class SocketMock : public Socket {
 
     bool Send(const void* data, size_t length) override;
     bool Send(std::vector<cutils_socket_buffer_t> buffers) override;
-    ssize_t Receive(void* data, size_t length, int timeout_ms) override;
-    int Close() override;
+    Result<size_t> Receive(void* data, size_t length, int timeout_ms) override;
+    void Close() override;
     virtual std::unique_ptr<Socket> Accept();
 
     // Adds an expectation for Send().

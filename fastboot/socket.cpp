@@ -33,7 +33,11 @@
 #endif
 
 #include <android-base/errors.h>
+#include <android-base/logging.h>
 #include <android-base/stringprintf.h>
+
+using android::base::ErrnoError;
+using android::base::Error;
 
 Socket::Socket(cutils_socket_t sock) : sock_(sock) {}
 
@@ -41,30 +45,31 @@ Socket::~Socket() {
     Close();
 }
 
-int Socket::Close() {
-    int ret = 0;
-
+void Socket::Close() {
     if (sock_ != INVALID_SOCKET) {
-        ret = socket_close(sock_);
+        if (socket_close(sock_) != 0) {
+            PLOG(ERROR) << "socket_close failed";
+        }
         sock_ = INVALID_SOCKET;
     }
-
-    return ret;
 }
 
-ssize_t Socket::ReceiveAll(void* data, size_t length, int timeout_ms) {
+Result<size_t> Socket::ReceiveAll(void* data, size_t length, int timeout_ms) {
     size_t total = 0;
 
     while (total < length) {
-        ssize_t bytes = Receive(reinterpret_cast<char*>(data) + total, length - total, timeout_ms);
+        auto result = Receive(reinterpret_cast<char*>(data) + total, length - total, timeout_ms);
 
-        // Returns 0 only when the peer has disconnected because our requested length is not 0. So
-        // we return immediately to avoid dead loop here.
-        if (bytes <= 0) {
-            if (total == 0) {
-                return -1;
-            }
-            break;
+        if (!result.ok()) {
+            if (total > 0) return total;
+            return result;
+        }
+
+        size_t bytes = *result;
+        // Returns 0 only when the peer has disconnected because our requested length is not 0.
+        if (bytes == 0) {
+            if (total > 0) return total;
+            return Error() << "connection closed";
         }
         total += bytes;
     }
@@ -119,7 +124,7 @@ class UdpSocket : public Socket {
 
     bool Send(const void* data, size_t length) override;
     bool Send(std::vector<cutils_socket_buffer_t> buffers) override;
-    ssize_t Receive(void* data, size_t length, int timeout_ms) override;
+    Result<size_t> Receive(void* data, size_t length, int timeout_ms) override;
 
   private:
     std::unique_ptr<sockaddr_storage> addr_;
@@ -154,9 +159,9 @@ bool UdpSocket::Send(std::vector<cutils_socket_buffer_t> buffers) {
                    sock_, buffers.data(), buffers.size())) == static_cast<ssize_t>(total_length);
 }
 
-ssize_t UdpSocket::Receive(void* data, size_t length, int timeout_ms) {
+Result<size_t> UdpSocket::Receive(void* data, size_t length, int timeout_ms) {
     if (!WaitForRecv(timeout_ms)) {
-        return -1;
+        return Error() << "timeout";
     }
 
     socklen_t* addr_size_ptr = nullptr;
@@ -166,8 +171,13 @@ ssize_t UdpSocket::Receive(void* data, size_t length, int timeout_ms) {
         addr_size_ptr = &addr_size_;
     }
 
-    return TEMP_FAILURE_RETRY(recvfrom(sock_, reinterpret_cast<char*>(data), length, 0,
-                                       reinterpret_cast<sockaddr*>(addr_.get()), addr_size_ptr));
+    ssize_t n =
+            TEMP_FAILURE_RETRY(recvfrom(sock_, reinterpret_cast<char*>(data), length, 0,
+                                        reinterpret_cast<sockaddr*>(addr_.get()), addr_size_ptr));
+    if (n < 0) {
+        return ErrnoError() << "recvfrom failed";
+    }
+    return static_cast<size_t>(n);
 }
 
 // Implements the Socket interface for TCP.
@@ -177,7 +187,7 @@ class TcpSocket : public Socket {
 
     bool Send(const void* data, size_t length) override;
     bool Send(std::vector<cutils_socket_buffer_t> buffers) override;
-    ssize_t Receive(void* data, size_t length, int timeout_ms) override;
+    Result<size_t> Receive(void* data, size_t length, int timeout_ms) override;
 
     std::unique_ptr<Socket> Accept() override;
 
@@ -233,12 +243,16 @@ bool TcpSocket::Send(std::vector<cutils_socket_buffer_t> buffers) {
     return true;
 }
 
-ssize_t TcpSocket::Receive(void* data, size_t length, int timeout_ms) {
+Result<size_t> TcpSocket::Receive(void* data, size_t length, int timeout_ms) {
     if (!WaitForRecv(timeout_ms)) {
-        return -1;
+        return Error() << "timeout";
     }
 
-    return TEMP_FAILURE_RETRY(recv(sock_, reinterpret_cast<char*>(data), length, 0));
+    ssize_t n = TEMP_FAILURE_RETRY(recv(sock_, reinterpret_cast<char*>(data), length, 0));
+    if (n < 0) {
+        return ErrnoError() << "recv failed";
+    }
+    return static_cast<size_t>(n);
 }
 
 std::unique_ptr<Socket> TcpSocket::Accept() {

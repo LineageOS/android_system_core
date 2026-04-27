@@ -17,6 +17,8 @@
 
 #include "socket_mock_fuzz.h"
 
+using android::base::Error;
+
 SocketMockFuzz::SocketMockFuzz() : Socket(INVALID_SOCKET) {}
 
 SocketMockFuzz::~SocketMockFuzz() {}
@@ -50,38 +52,36 @@ bool SocketMockFuzz::Send(std::vector<cutils_socket_buffer_t> buffers) {
     return Send(data.data(), data.size());
 }
 
-ssize_t SocketMockFuzz::Receive(void* data, size_t length, int /*timeout_ms*/) {
+Result<size_t> SocketMockFuzz::Receive(void* data, size_t length, int /*timeout_ms*/) {
     if (events_.empty()) {
-        return -1;
+        return Error() << "Receive() was called when no message was ready";
     }
 
     const Event& event = events_.front();
     if (event.type != EventType::kReceive) {
-        return -1;
+        return Error() << "Receive() was called out-of-order";
     }
 
     const std::string& message = event.message;
     if (message.length() > length) {
-        return -1;
+        return Error() << "Receive(): not enough bytes (" << length << ") for " << message;
     }
 
     receive_timed_out_ = event.status;
-    ssize_t return_value = message.length();
+    Result<size_t> result = message.length();
 
     // Empty message indicates failure.
     if (message.empty()) {
-        return_value = -1;
+        result = Error() << (receive_timed_out_ ? "timeout" : "receive failure");
     } else {
         memcpy(data, message.data(), message.length());
     }
 
     events_.pop();
-    return return_value;
+    return result;
 }
 
-int SocketMockFuzz::Close() {
-    return 0;
-}
+void SocketMockFuzz::Close() {}
 
 std::unique_ptr<Socket> SocketMockFuzz::Accept() {
     if (events_.empty()) {
