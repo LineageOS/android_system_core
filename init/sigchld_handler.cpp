@@ -27,12 +27,10 @@
 #include <android-base/chrono_utils.h>
 #include <android-base/file.h>
 #include <android-base/logging.h>
-#include <android-base/result.h>
 #include <android-base/scopeguard.h>
 #include <android-base/stringprintf.h>
 #include <procinfo/process.h>
 
-#include <format>
 #include <thread>
 
 #include "epoll.h"
@@ -49,43 +47,6 @@ using android::base::Timer;
 
 namespace android {
 namespace init {
-
-struct ProcessStat {
-    pid_t pid;
-    std::string name;
-    char state;
-    pid_t ppid;
-    pid_t pgrp;
-};
-
-// TODO: GetProcessInfo() can take up to 45 seconds when a faulty driver holds resources
-// because it reads /proc/<pid>/status which takes mmap_lock.
-// Revert this to use android::procinfo::GetProcessInfo() once the faulty driver is fixed.
-static Result<ProcessStat> GetProcessStat(pid_t pid) {
-    std::string stat_content;
-    if (!android::base::ReadFileToString(std::format("/proc/{}/stat", pid), &stat_content)) {
-        return ErrnoError() << "Failed to read /proc/" << pid << "/stat";
-    }
-
-    size_t open_parens = stat_content.find('(');
-    size_t close_parens = stat_content.rfind(')');
-
-    if (open_parens == std::string::npos || close_parens == std::string::npos ||
-        close_parens <= open_parens) {
-        return Error() << "Failed to parse /proc/" << pid << "/stat name";
-    }
-
-    ProcessStat stats;
-    stats.pid = pid;
-    stats.name = stat_content.substr(open_parens + 1, close_parens - open_parens - 1);
-    std::string rest = stat_content.substr(close_parens + 2);
-
-    if (sscanf(rest.c_str(), "%c %d %d", &stats.state, &stats.ppid, &stats.pgrp) != 3) {
-        return Error() << "Failed to parse /proc/" << pid << "/stat rest";
-    }
-
-    return stats;
-}
 
 static pid_t ReapOneProcess() {
     siginfo_t siginfo = {};
@@ -124,8 +85,7 @@ static pid_t ReapOneProcess() {
             if (service->flags() & SVC_EXEC) {
                 auto exec_duration = boot_clock::now() - service->time_started();
                 auto exec_duration_ms =
-                        std::chrono::duration_cast<std::chrono::milliseconds>(exec_duration)
-                                .count();
+                    std::chrono::duration_cast<std::chrono::milliseconds>(exec_duration).count();
                 wait_string = StringPrintf(" waiting took %f seconds", exec_duration_ms / 1000.0f);
             } else if (service->flags() & SVC_ONESHOT) {
                 auto exec_duration = boot_clock::now() - service->time_started();
@@ -136,12 +96,14 @@ static pid_t ReapOneProcess() {
                                            exec_duration_ms / 1000.0f);
             }
         } else {
+            android::procinfo::ProcessInfo info;
+            std::string error;
             std::string debug;
-            if (auto result = GetProcessStat(pid); result.ok()) {
-                debug = std::format("pid: {} name: ({}) ppid: {} pgrp: {} state: {}", result->pid,
-                                    result->name, result->ppid, result->pgrp, result->state);
+            if (android::procinfo::GetProcessInfo(pid, &info, &error)) {
+                debug = std::format("pid: {} name: ({}) ppid: {} pgrp: {} state: {}", info.pid,
+                                    info.name, info.ppid, info.pgrp, static_cast<char>(info.state));
             } else {
-                LOG(ERROR) << result.error();
+                LOG(ERROR) << error;
                 debug = std::to_string(pid);
             }
             name = std::format("Untracked process ({})", debug);
