@@ -195,7 +195,7 @@ fn worker_internal(
                     // code is reading. So turn off prefetch.
 
                     if let Err(e) = posix_fadvise(
-                        file.as_raw_fd(),
+                        &file,
                         0,
                         0,
                         nix::fcntl::PosixFadviseAdvice::POSIX_FADV_RANDOM,
