@@ -35,25 +35,29 @@ static constexpr int kTestTimeoutMs = 3000;
 bool MakeConnectedSockets(Socket::Protocol protocol, std::unique_ptr<Socket>* server,
                           std::unique_ptr<Socket>* client,
                           const std::string& hostname = "localhost") {
-    *server = Socket::NewServer(protocol, 0);
-    if (*server == nullptr) {
-        ADD_FAILURE() << "Failed to create server.";
+    auto server_result = Socket::NewServer(protocol, 0);
+    if (!server_result.ok()) {
+        ADD_FAILURE() << "Failed to create server: " << server_result.error().message();
         return false;
     }
+    *server = std::move(*server_result);
 
-    *client = Socket::NewClient(protocol, hostname, (*server)->GetLocalPort(), nullptr);
-    if (*client == nullptr) {
-        ADD_FAILURE() << "Failed to create client.";
+    auto client_result = Socket::NewClient(protocol, hostname, (*server)->GetLocalPort());
+    if (!client_result.ok()) {
+        ADD_FAILURE() << "Failed to create client: " << client_result.error().message();
         return false;
     }
+    *client = std::move(*client_result);
 
     // TCP passes the client off to a new socket.
     if (protocol == Socket::Protocol::kTcp) {
-        *server = (*server)->Accept();
-        if (*server == nullptr) {
-            ADD_FAILURE() << "Failed to accept client connection.";
+        auto accept_result = (*server)->Accept();
+        if (!accept_result.ok()) {
+            ADD_FAILURE() << "Failed to accept client connection: "
+                          << accept_result.error().message();
             return false;
         }
+        *server = std::move(*accept_result);
     }
 
     return true;
@@ -62,7 +66,7 @@ bool MakeConnectedSockets(Socket::Protocol protocol, std::unique_ptr<Socket>* se
 // Sends a string over a Socket. Returns true if the full string (without terminating char)
 // was sent.
 static bool SendString(Socket* sock, const std::string& message) {
-    return sock->Send(message.c_str(), message.length());
+    return sock->Send(message.c_str(), message.length()).ok();
 }
 
 // Receives a string from a Socket. Returns true if the full string (without terminating char)
@@ -175,7 +179,7 @@ TEST(SocketTest, TestUdpReceiveOverflow) {
 
 // Tests UDP multi-buffer send.
 TEST(SocketTest, TestUdpSendBuffers) {
-    std::unique_ptr<Socket> sock = Socket::NewServer(Socket::Protocol::kUdp, 0);
+    std::unique_ptr<Socket> sock = std::move(*Socket::NewServer(Socket::Protocol::kUdp, 0));
     std::vector<std::string> data{"foo", "bar", "12345"};
     std::vector<cutils_socket_buffer_t> buffers{{data[0].data(), data[0].length()},
                                                 {data[1].data(), data[1].length()},
@@ -196,23 +200,23 @@ TEST(SocketTest, TestUdpSendBuffers) {
     };
 
     mock_return_value = strlen("foobar12345");
-    EXPECT_TRUE(sock->Send(buffers));
+    EXPECT_TRUE(sock->Send(buffers).ok());
 
     mock_return_value -= 1;
-    EXPECT_FALSE(sock->Send(buffers));
+    EXPECT_FALSE(sock->Send(buffers).ok());
 
     mock_return_value = 0;
-    EXPECT_FALSE(sock->Send(buffers));
+    EXPECT_FALSE(sock->Send(buffers).ok());
 
     mock_return_value = -1;
-    EXPECT_FALSE(sock->Send(buffers));
+    EXPECT_FALSE(sock->Send(buffers).ok());
 }
 
 // Tests TCP re-sending until socket_send_buffers() sends all data. This is a little complicated,
 // but the general idea is that we intercept calls to socket_send_buffers() using a lambda mock
 // function that simulates partial writes.
 TEST(SocketTest, TestTcpSendBuffers) {
-    std::unique_ptr<Socket> sock = Socket::NewServer(Socket::Protocol::kTcp, 0);
+    std::unique_ptr<Socket> sock = std::move(*Socket::NewServer(Socket::Protocol::kTcp, 0));
     std::vector<std::string> data{"foo", "bar", "12345"};
     std::vector<cutils_socket_buffer_t> buffers{{data[0].data(), data[0].length()},
                                                 {data[1].data(), data[1].length()},
@@ -278,7 +282,7 @@ TEST(SocketTest, TestTcpSendBuffers) {
             return to_send.length();
         };
 
-        EXPECT_EQ(expect_success, sock->Send(buffers));
+        EXPECT_EQ(expect_success, sock->Send(buffers).ok());
         EXPECT_TRUE(test.empty());
     }
 }
@@ -367,11 +371,10 @@ TEST(SocketMockTest, TestAcceptSuccess) {
     SocketMock mock;
 
     SocketMock* mock_handler = new SocketMock;
-    mock.AddAccept(std::unique_ptr<SocketMock>(mock_handler));
-    EXPECT_EQ(mock_handler, mock.Accept().get());
-
-    mock.AddAccept(nullptr);
-    EXPECT_EQ(nullptr, mock.Accept().get());
+    mock.AddAccept(std::unique_ptr<Socket>(mock_handler));
+    auto result = mock.Accept();
+    ASSERT_TRUE(result.ok()) << result.error().message();
+    EXPECT_EQ(mock_handler, result->get());
 }
 
 TEST(SocketMockTest, TestAcceptFailure) {
@@ -382,6 +385,9 @@ TEST(SocketMockTest, TestAcceptFailure) {
     mock->ExpectSend("foo");
     EXPECT_NONFATAL_FAILURE(mock->Accept(), "called out-of-order");
     EXPECT_TRUE(SendString(mock.get(), "foo"));
+
+    mock->AddAccept(nullptr);
+    EXPECT_FALSE(mock->Accept().ok());
 
     mock->AddAccept(nullptr);
     EXPECT_NONFATAL_FAILURE(mock.reset(), "1 event(s) were not handled");

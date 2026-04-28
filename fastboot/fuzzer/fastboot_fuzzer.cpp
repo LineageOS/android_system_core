@@ -87,19 +87,24 @@ void FastbootFuzzer::InvokeParseApi() {
 bool FastbootFuzzer::MakeConnectedSockets(Socket::Protocol protocol, unique_ptr<Socket>* server,
                                           unique_ptr<Socket>* client,
                                           const string& hostname = "localhost") {
-    *server = Socket::NewServer(protocol, 0);
-    if (*server == nullptr) {
+    auto server_result = Socket::NewServer(protocol, 0);
+    if (!server_result.ok()) {
         return false;
     }
-    *client = Socket::NewClient(protocol, hostname, (*server)->GetLocalPort(), nullptr);
-    if (*client == nullptr) {
+    *server = std::move(*server_result);
+
+    auto client_result = Socket::NewClient(protocol, hostname, (*server)->GetLocalPort());
+    if (!client_result.ok()) {
         return false;
     }
+    *client = std::move(*client_result);
+
     if (protocol == Socket::Protocol::kTcp) {
-        *server = (*server)->Accept();
-        if (*server == nullptr) {
+        auto accept_result = (*server)->Accept();
+        if (!accept_result.ok()) {
             return false;
         }
+        *server = std::move(*accept_result);
     }
     return true;
 }

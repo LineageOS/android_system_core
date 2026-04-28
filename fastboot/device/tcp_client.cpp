@@ -49,7 +49,11 @@ static void EncodeMessageLength(uint64_t length, void* buffer) {
 }
 
 ClientTcpTransport::ClientTcpTransport() {
-    service_ = Socket::NewServer(Socket::Protocol::kTcp, kDefaultPort);
+    if (auto result = Socket::NewServer(Socket::Protocol::kTcp, kDefaultPort); result.ok()) {
+        service_ = std::move(*result);
+    } else {
+        LOG(ERROR) << "Failed to create Socket::NewServer: " << result.error().message();
+    }
 
     // A workaround to notify recovery to continue its work.
     android::base::SetProperty("sys.usb.ffs.ready", "1");
@@ -138,15 +142,20 @@ void ClientTcpTransport::Reset() {
 
 void ClientTcpTransport::ListenFastbootSocket() {
     while (true) {
-        socket_ = service_->Accept();
+        auto result = service_->Accept();
+        if (!result.ok()) {
+            LOG(ERROR) << "Accept failed: " << result.error().message();
+            continue;
+        }
+        socket_ = std::move(*result);
 
         // Handshake
         char buffer[kHandshakeLength + 1];
         buffer[kHandshakeLength] = '\0';
-        auto result = socket_->ReceiveAll(buffer, kHandshakeLength, kHandshakeTimeoutMs);
-        if (!result.ok() || *result != kHandshakeLength) {
+        auto handshake = socket_->ReceiveAll(buffer, kHandshakeLength, kHandshakeTimeoutMs);
+        if (!handshake.ok() || *handshake != kHandshakeLength) {
             LOG(ERROR) << "No Handshake message received: "
-                       << (result.ok() ? "incomplete read" : result.error().message());
+                       << (handshake.ok() ? "incomplete read" : handshake.error().message());
             socket_.reset(nullptr);
             continue;
         }
