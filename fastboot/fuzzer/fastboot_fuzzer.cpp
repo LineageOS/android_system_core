@@ -118,9 +118,10 @@ void FastbootFuzzer::InvokeSocket() {
             if (fdp_->ConsumeBool()) {
                 server->Close();
             }
-            server->ReceiveAll(&received[0], received.length(),
-                               /* timeout_ms */
-                               fdp_->ConsumeIntegralInRange<size_t>(kMinTimeout, kMaxTimeout));
+            (void)server->ReceiveAll(
+                    &received[0], received.length(),
+                    /* timeout_ms */
+                    fdp_->ConsumeIntegralInRange<size_t>(kMinTimeout, kMaxTimeout));
             server->Close();
             client->Close();
         }
@@ -152,10 +153,10 @@ void FastbootFuzzer::InvokeTcp() {
             tcp_mock->AddReceiveFailure();
         }
 
-        transport->Write(write_message.data(), write_message.length());
+        (void)transport->Write(write_message.data(), write_message.length());
 
         string buffer(read_message.length(), '\0');
-        transport->Read(&buffer[0], buffer.length());
+        (void)transport->Read(&buffer[0], buffer.length());
 
         transport->Close();
     }
@@ -225,9 +226,9 @@ void FastbootFuzzer::InvokeUdp() {
             } else {
                 udp_mock->AddReceive(ErrorPacket(i, read_message));
             }
-            transport->Write(write_message.data(), write_message.length());
+            (void)transport->Write(write_message.data(), write_message.length());
             string buffer(read_message.length(), '\0');
-            transport->Read(&buffer[0], buffer.length());
+            (void)transport->Read(&buffer[0], buffer.length());
         }
         transport->Close();
     }

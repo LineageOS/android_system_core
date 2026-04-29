@@ -58,10 +58,10 @@ struct usb_ifc_info {
 };
 
 class UsbTransport : public Transport {
-    // Resets the underlying transport.  Returns 0 on success.
+    // Resets the underlying transport.
     // This effectively simulates unplugging and replugging
   public:
-    virtual int Reset() = 0;
+    virtual void Reset() = 0;
 };
 
 typedef std::function<int(usb_ifc_info*)> ifc_match_func;
