@@ -1269,6 +1269,11 @@ int SecondStageMain(int argc, char** argv) {
             },
             "KeychordInit");
 
+    // Trigger events that need to occur just before 'init'. This is a good
+    // place to wait for services started during early-init that must finish
+    // prior to 'init' starting.
+    am.QueueEventTrigger("post-early-init");
+
     // Trigger all the boot actions to get us started.
     am.QueueEventTrigger("init");
 
