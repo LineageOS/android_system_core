@@ -58,6 +58,8 @@ using namespace std::chrono_literals;
 #define PROCESSGROUP_CGROUP_PROCS_FILE "cgroup.procs"
 #define PROCESSGROUP_CGROUP_KILL_FILE "cgroup.kill"
 #define PROCESSGROUP_CGROUP_EVENTS_FILE "cgroup.events"
+#define PROCESSGROUP_CGROUP_MEMORY_EVENTS_FILE "memory.events"
+#define PROCESSGROUP_CGROUP_MEMORY_CURRENT_FILE "memory.current"
 
 bool CgroupsAvailable() {
     static bool cgroups_available = access("/proc/cgroups", F_OK) == 0;
@@ -364,7 +366,8 @@ void removeAllEmptyProcessGroups() {
  * the user root. Ownership for the newly created cgroup and all of its files must thus be
  * transferred for the user/group passed as uid/gid before system_server can properly access them.
  */
-static bool MkdirAndChown(const std::string& path, mode_t mode, uid_t uid, gid_t gid) {
+static bool MkdirAndChown(const std::string& path, mode_t mode, uid_t uid, gid_t gid,
+                          uid_t app_uid) {
     if (mkdir(path.c_str(), mode) == -1) {
         if (errno == EEXIST) {
             // Directory already exists and permissions have been set at the time it was created
@@ -386,9 +389,16 @@ static bool MkdirAndChown(const std::string& path, mode_t mode, uid_t uid, gid_t
             continue;
         }
 
+        uid_t uid_to_set;
+        if (!strcmp(PROCESSGROUP_CGROUP_MEMORY_EVENTS_FILE, dir_entry->d_name) ||
+            !strcmp(PROCESSGROUP_CGROUP_MEMORY_CURRENT_FILE, dir_entry->d_name)) {
+            uid_to_set = app_uid;
+        } else {
+            uid_to_set = uid;
+        }
         std::string file_path = path + "/" + dir_entry->d_name;
 
-        if (lchown(file_path.c_str(), uid, gid) < 0) {
+        if (lchown(file_path.c_str(), uid_to_set, gid) < 0) {
             PLOG(ERROR) << "lchown failed for " << file_path;
             goto err;
         }
@@ -704,7 +714,7 @@ static int createProcessGroupInternal(uid_t uid, pid_t initialPid, std::string c
         cgroup_gid = cgroup_stat.st_gid;
     }
 
-    if (!MkdirAndChown(uid_path, cgroup_mode, cgroup_uid, cgroup_gid)) {
+    if (!MkdirAndChown(uid_path, cgroup_mode, cgroup_uid, cgroup_gid, uid)) {
         PLOG(ERROR) << "Failed to make and chown " << uid_path;
         return -errno;
     }
@@ -717,7 +727,7 @@ static int createProcessGroupInternal(uid_t uid, pid_t initialPid, std::string c
 
     auto uid_pid_path = ConvertUidPidToPath(cgroup.c_str(), uid, initialPid, activate_controllers);
 
-    if (!MkdirAndChown(uid_pid_path, cgroup_mode, cgroup_uid, cgroup_gid)) {
+    if (!MkdirAndChown(uid_pid_path, cgroup_mode, cgroup_uid, cgroup_gid, uid)) {
         PLOG(ERROR) << "Failed to make and chown " << uid_pid_path;
         return -errno;
     }
@@ -793,7 +803,7 @@ int createCGroupForCloneInto(uid_t uid, pid_t zygote_pid, uint64_t start_seq) {
         cgroup_gid = cgroup_stat.st_gid;
     }
 
-    if (!MkdirAndChown(uid_path, cgroup_mode, cgroup_uid, cgroup_gid)) {
+    if (!MkdirAndChown(uid_path, cgroup_mode, cgroup_uid, cgroup_gid, uid)) {
         int saved_errno = errno;
         PLOG(ERROR) << "Failed to make and chown " << uid_path;
         return -saved_errno;
@@ -807,7 +817,7 @@ int createCGroupForCloneInto(uid_t uid, pid_t zygote_pid, uint64_t start_seq) {
 
     std::string cgroup_path = JoinPathForCloneInto(uid_path.c_str(), zygote_pid, start_seq);
 
-    if (!MkdirAndChown(cgroup_path, cgroup_mode, cgroup_uid, cgroup_gid)) {
+    if (!MkdirAndChown(cgroup_path, cgroup_mode, cgroup_uid, cgroup_gid, uid)) {
         int saved_errno = errno;
         PLOG(ERROR) << "Failed to make and chown " << cgroup_path;
         return -saved_errno;
