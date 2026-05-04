@@ -135,20 +135,6 @@ static bool ExpandArgsAndExecv(const std::vector<std::string>& args, bool sigsto
         kill(getpid(), SIGSTOP);
     }
 
-#if defined(__BIONIC__)
-    // The below execv will remove the signal handler for BIONIC_SIGNAL_PROFILER and revert to
-    // the default behavior, which is to kill the process. This means there is a race, where if
-    // the profiler sends the signal after the execv, but before bionic can install the
-    // appropriate handler, the process will be killed. We can work around that by ignoring the
-    // signal here, which is preserved across the execv, and then bionic will re-install the
-    // handler later.
-    struct sigaction sa = {};
-    sa.sa_handler = SIG_IGN;
-    sa.sa_flags = 0;
-    sigemptyset(&sa.sa_mask);
-    sigaction(BIONIC_SIGNAL_PROFILER, &sa, nullptr);
-#endif
-
     return execv(c_strings[0], c_strings.data()) == 0;
 }
 
