@@ -16,9 +16,12 @@
 
 #pragma once
 
+#include <android-base/result.h>
+
 #ifdef _WIN32
 #include <android-base/errors.h>
 #include <windows.h>
+#include <winsock2.h>
 
 namespace fastboot {
 
@@ -37,5 +40,24 @@ inline android::base::Error<WindowsError> WinError() {
     return WinError(GetLastError());
 }
 
+inline android::base::Error<WindowsError> WinsockError() {
+    return WinError(WSAGetLastError());
+}
+
+inline auto SocketError() {
+    return WinsockError();
+}
+
 }  // namespace fastboot
+
+#else
+
+namespace fastboot {
+
+inline auto SocketError() {
+    return android::base::ErrnoError();
+}
+
+}  // namespace fastboot
+
 #endif

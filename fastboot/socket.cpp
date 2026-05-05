@@ -27,6 +27,7 @@
  */
 
 #include "socket.h"
+#include "win_error.h"
 
 #ifndef _WIN32
 #include <sys/select.h>
@@ -36,8 +37,8 @@
 #include <android-base/logging.h>
 #include <android-base/stringprintf.h>
 
-using android::base::ErrnoError;
 using android::base::Error;
+using fastboot::SocketError;
 
 Socket::Socket(cutils_socket_t sock) : sock_(sock) {}
 
@@ -175,7 +176,7 @@ Result<size_t> UdpSocket::Receive(void* data, size_t length, int timeout_ms) {
             TEMP_FAILURE_RETRY(recvfrom(sock_, reinterpret_cast<char*>(data), length, 0,
                                         reinterpret_cast<sockaddr*>(addr_.get()), addr_size_ptr));
     if (n < 0) {
-        return ErrnoError() << "recvfrom failed";
+        return SocketError() << "recvfrom failed";
     }
     return static_cast<size_t>(n);
 }
@@ -250,7 +251,7 @@ Result<size_t> TcpSocket::Receive(void* data, size_t length, int timeout_ms) {
 
     ssize_t n = TEMP_FAILURE_RETRY(recv(sock_, reinterpret_cast<char*>(data), length, 0));
     if (n < 0) {
-        return ErrnoError() << "recv failed";
+        return SocketError() << "recv failed";
     }
     return static_cast<size_t>(n);
 }
@@ -301,10 +302,5 @@ std::unique_ptr<Socket> Socket::NewServer(Protocol protocol, int port) {
 }
 
 std::string Socket::GetErrorMessage() {
-#if defined(_WIN32)
-    DWORD error_code = WSAGetLastError();
-#else
-    int error_code = errno;
-#endif
-    return android::base::SystemErrorCodeToString(error_code);
+    return SocketError().str();
 }
