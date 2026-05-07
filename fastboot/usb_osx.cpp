@@ -37,6 +37,8 @@
 
 #include <memory>
 
+#include <android-base/stringprintf.h>
+
 #include "usb.h"
 
 using android::base::Error;
