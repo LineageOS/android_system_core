@@ -65,6 +65,7 @@
 
 #include <procinfo/process.h>
 #include <unwindstack/AndroidUnwinder.h>
+#include <unwindstack/Demangle.h>
 #include <unwindstack/Error.h>
 #include <unwindstack/MachineArm.h>
 #include <unwindstack/MachineArm64.h>
@@ -565,7 +566,7 @@ void fill_in_backtrace_frame(BacktraceFrame* f, const unwindstack::FrameData& fr
   f->set_sp(frame.sp);
 
   if (!frame.function_name.empty()) {
-    f->set_function_name(frame.function_name);
+    f->set_function_name(unwindstack::DemangleNameIfNeeded(frame.function_name));
   }
 
   f->set_function_offset(frame.function_offset);
@@ -686,7 +687,6 @@ static void dump_thread(Tombstone* tombstone, unwindstack::AndroidUnwinder* unwi
     unwind_ret = unwinder->Unwind(thread_info.tid, data);
   }
   if (unwind_ret) {
-    data.DemangleFunctionNames();
     dump_thread_backtrace(data.frames, thread);
   } else {
     async_safe_format_log(ANDROID_LOG_ERROR, LOG_TAG, "Unwind failed for tid %d: Error %s",
@@ -707,7 +707,6 @@ static void dump_thread(Tombstone* tombstone, unwindstack::AndroidUnwinder* unwi
     unwindstack::AndroidUnwinderData guest_data;
     guest_data.saved_initial_regs = std::make_optional<std::unique_ptr<unwindstack::Regs>>();
     if (guest_unwinder->Unwind(thread_info.guest_registers.get(), guest_data)) {
-      guest_data.DemangleFunctionNames();
       dump_thread_backtrace(guest_data.frames, guest_thread);
     } else {
       async_safe_format_log(ANDROID_LOG_ERROR, LOG_TAG,
