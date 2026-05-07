@@ -2,3 +2,5 @@
 include trusty:main:/OWNERS
 
 mikemcternan@google.com
+
+per-file *desktop* = file:trusty/user/desktop:main:/SECURITY_OWNERS
