@@ -858,6 +858,40 @@ TEST_F(LooperTest, PollOnce_RemoveMultiplePendingFdsInCallback) {
     ASSERT_EQ(1u, callbackCount);
 }
 
+/**
+ * Verifies that the file descriptor callback mechanism is level-triggered.
+ * When a callback partially reads data from an FD, it should be called again on the next poll
+ * cycle if it returns 1 (to keep registered) and there is still unread data left.
+ */
+TEST_F(LooperTest, PollOnce_WhenFdRemainsReadable_CallbackTriggersAgain) {
+    Pipe pipe;
+    size_t callbackCount = 0;
+
+    sp<LooperCallback> looperCallback =
+            sp<LooperEventCallback>::make([&](int /*fd*/, int /*events*/) {
+                callbackCount++;
+                pipe.readSignal();
+                return 1;
+            });
+
+    mLooper->addFd(pipe.receiveFd, 0, Looper::EVENT_INPUT, looperCallback, nullptr);
+
+    // Write two bytes of data to the pipe.
+    ASSERT_EQ(OK, pipe.writeSignal());
+    ASSERT_EQ(OK, pipe.writeSignal());
+
+    // First poll will trigger the callback, which reads one byte and leaves one byte unread.
+    int result = mLooper->pollOnce(0);
+    EXPECT_EQ(Looper::POLL_CALLBACK, result);
+    EXPECT_EQ(1u, callbackCount);
+
+    // Because the epoll is level-triggered, the remaining unread byte will cause
+    // the callback to trigger again on the next poll cycle.
+    result = mLooper->pollOnce(0);
+    EXPECT_EQ(Looper::POLL_CALLBACK, result);
+    EXPECT_EQ(2u, callbackCount);
+}
+
 // A utility class that allows for pipes to be added and removed from the looper, and polls the
 // looper from a different thread.
 class ThreadedLooperUtil {
