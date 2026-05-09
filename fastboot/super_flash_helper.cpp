@@ -70,56 +70,65 @@ bool SuperFlashHelper::AddPartition(const std::string& partition, const std::str
     return true;
 }
 
-SparsePtr SuperFlashHelper::GetSparseLayout() {
+std::map<std::string, SparsePtr> SuperFlashHelper::GetSparseLayout() {
     // Cache extents since the sparse ptr depends on data pointers.
     if (extents_.empty()) {
         extents_ = builder_.GetImageLayout();
         if (extents_.empty()) {
             LOG(VERBOSE) << "device does not support optimized super flashing";
-            return {nullptr, nullptr};
+            return {};
         }
     }
 
     unsigned int block_size = base_metadata_->geometry.logical_block_size;
-    int64_t flashed_size = extents_.back().offset + extents_.back().size;
-    SparsePtr s(sparse_file_new(block_size, flashed_size), sparse_file_destroy);
+    std::map<std::string, SparsePtr> sparse_layouts;
 
-    for (const auto& extent : extents_) {
-        if (extent.offset / block_size > UINT_MAX) {
-            // Super image is too big to send via sparse files (>8TB).
-            LOG(VERBOSE) << "super image is too big to flash";
-            return {nullptr, nullptr};
+    for (const auto& [device_name, extents] : extents_) {
+        if (extents.empty()) {
+            continue;
         }
-        unsigned int block = extent.offset / block_size;
 
-        int rv = 0;
-        switch (extent.type) {
-            case SuperImageExtent::Type::DONTCARE:
-                break;
-            case SuperImageExtent::Type::ZERO:
-                rv = sparse_file_add_fill(s.get(), 0, extent.size, block);
-                break;
-            case SuperImageExtent::Type::DATA:
-                rv = sparse_file_add_data(s.get(), extent.blob->data(), extent.size, block);
-                break;
-            case SuperImageExtent::Type::PARTITION: {
-                auto iter = image_fds_.find(extent.image_name);
-                if (iter == image_fds_.end()) {
-                    LOG(FATAL) << "image added but not found: " << extent.image_name;
-                    return {nullptr, nullptr};
-                }
-                rv = sparse_file_add_fd(s.get(), iter->second.get(), extent.image_offset,
-                                        extent.size, block);
-                break;
+        int64_t flashed_size = extents.back().offset + extents.back().size;
+        SparsePtr s(sparse_file_new(block_size, flashed_size), sparse_file_destroy);
+
+        for (const auto& extent : extents) {
+            if (extent.offset / block_size > UINT_MAX) {
+                // Super image is too big to send via sparse files (>8TB).
+                LOG(VERBOSE) << "super image is too big to flash";
+                return {};
             }
-            default:
-                LOG(VERBOSE) << "unrecognized extent type in super image layout";
-                return {nullptr, nullptr};
+            unsigned int block = extent.offset / block_size;
+
+            int rv = 0;
+            switch (extent.type) {
+                case SuperImageExtent::Type::DONTCARE:
+                    break;
+                case SuperImageExtent::Type::ZERO:
+                    rv = sparse_file_add_fill(s.get(), 0, extent.size, block);
+                    break;
+                case SuperImageExtent::Type::DATA:
+                    rv = sparse_file_add_data(s.get(), extent.blob->data(), extent.size, block);
+                    break;
+                case SuperImageExtent::Type::PARTITION: {
+                    auto iter = image_fds_.find(extent.image_name);
+                    if (iter == image_fds_.end()) {
+                        LOG(FATAL) << "image added but not found: " << extent.image_name;
+                        return {};
+                    }
+                    rv = sparse_file_add_fd(s.get(), iter->second.get(), extent.image_offset,
+                                            extent.size, block);
+                    break;
+                }
+                default:
+                    LOG(VERBOSE) << "unrecognized extent type in super image layout";
+                    return {};
+            }
+            if (rv) {
+                LOG(VERBOSE) << "sparse failure building super image layout";
+                return {};
+            }
         }
-        if (rv) {
-            LOG(VERBOSE) << "sparse failure building super image layout";
-            return {nullptr, nullptr};
-        }
+        sparse_layouts.emplace(device_name, std::move(s));
     }
-    return s;
+    return sparse_layouts;
 }
