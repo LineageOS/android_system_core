@@ -116,8 +116,8 @@ class UdpTransport : public Transport {
   private:
     explicit UdpTransport(std::unique_ptr<Socket> socket) : socket_(std::move(socket)) {}
 
-    // Performs the UDP initialization procedure. Returns true on success.
-    bool InitializeProtocol(std::string* error);
+    // Performs the UDP initialization procedure.
+    Result<void> InitializeProtocol();
 
     // Sends |length| bytes from |data| and waits for the response packet up to |attempts| times.
     // Continuation packets are handled automatically and any return data is written to |rx_data|.
@@ -144,14 +144,15 @@ std::unique_ptr<UdpTransport> UdpTransport::NewTransport(std::unique_ptr<Socket>
                                                          std::string* error) {
     std::unique_ptr<UdpTransport> transport(new UdpTransport(std::move(socket)));
 
-    if (!transport->InitializeProtocol(error)) {
+    if (auto result = transport->InitializeProtocol(); !result.ok()) {
+        if (error) *error = result.error().message();
         return nullptr;
     }
 
     return transport;
 }
 
-bool UdpTransport::InitializeProtocol(std::string* error) {
+Result<void> UdpTransport::InitializeProtocol() {
     uint8_t rx_data[4];
 
     sequence_ = 0;
@@ -162,13 +163,11 @@ bool UdpTransport::InitializeProtocol(std::string* error) {
     auto rx_result =
             SendData(kIdDeviceQuery, nullptr, 0, rx_data, sizeof(rx_data), kMaxConnectAttempts);
     if (!rx_result.ok()) {
-        *error = rx_result.error().message();
-        return false;
+        return rx_result.error();
     }
     size_t rx_bytes = *rx_result;
     if (rx_bytes < 2) {
-        *error = "invalid query response from target";
-        return false;
+        return Error() << "invalid query response from target";
     }
     // The first two bytes contain the next expected sequence number.
     sequence_ = ExtractUint16(rx_data);
@@ -179,34 +178,29 @@ bool UdpTransport::InitializeProtocol(std::string* error) {
     rx_result = SendData(kIdInitialization, init_data, sizeof(init_data), rx_data, sizeof(rx_data),
                          kMaxTransmissionAttempts);
     if (!rx_result.ok()) {
-        *error = rx_result.error().message();
-        return false;
+        return rx_result.error();
     }
     rx_bytes = *rx_result;
     if (rx_bytes < 4) {
-        *error = "invalid initialization response from target";
-        return false;
+        return Error() << "invalid initialization response from target";
     }
 
     // The first two data bytes contain the version, the second two bytes contain the target max
     // supported packet size, which must be at least 512 bytes.
     uint16_t version = ExtractUint16(rx_data);
     if (version < kProtocolVersion) {
-        *error = android::base::StringPrintf("target reported invalid protocol version %d",
-                                             version);
-        return false;
+        return Error() << "target reported invalid protocol version " << version;
     }
     uint16_t packet_size = ExtractUint16(rx_data + 2);
     if (packet_size < kMinPacketSize) {
-        *error = android::base::StringPrintf("target reported invalid packet size %d", packet_size);
-        return false;
+        return Error() << "target reported invalid packet size " << packet_size;
     }
 
     packet_size = std::min(kHostMaxPacketSize, packet_size);
     max_data_length_ = packet_size - kHeaderSize;
     rx_packet_.resize(packet_size);
 
-    return true;
+    return {};
 }
 
 // SendData() is just responsible for chunking |data| into packets until it's all been sent.
@@ -266,8 +260,9 @@ Result<size_t> UdpTransport::SendSinglePacketHelper(Header* header, const uint8_
 
     int attempts_left = attempts;
     while (attempts_left > 0) {
-        if (!socket_->Send({{header->bytes(), kHeaderSize}, {tx_data, tx_length}})) {
-            return Error() << Socket::GetErrorMessage();
+        if (auto result = socket_->Send({{header->bytes(), kHeaderSize}, {tx_data, tx_length}});
+            !result.ok()) {
+            return result.error();
         }
 
         // Keep receiving until we get a matching response or we timeout.
@@ -379,8 +374,12 @@ void UdpTransport::Close() {
 void UdpTransport::Reset() {}
 
 std::unique_ptr<Transport> Connect(const std::string& hostname, int port, std::string* error) {
-    return internal::Connect(Socket::NewClient(Socket::Protocol::kUdp, hostname, port, error),
-                             error);
+    auto result = Socket::NewClient(Socket::Protocol::kUdp, hostname, port);
+    if (!result.ok()) {
+        if (error) *error = result.error().message();
+        return nullptr;
+    }
+    return internal::Connect(std::move(*result), error);
 }
 
 namespace internal {

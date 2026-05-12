@@ -23,28 +23,31 @@ SocketMockFuzz::SocketMockFuzz() : Socket(INVALID_SOCKET) {}
 
 SocketMockFuzz::~SocketMockFuzz() {}
 
-bool SocketMockFuzz::Send(const void* data, size_t length) {
+Result<void> SocketMockFuzz::Send(const void* data, size_t length) {
     if (events_.empty()) {
-        return false;
+        return Error() << "Send() was called when no events were ready";
     }
 
     if (events_.front().type != EventType::kSend) {
-        return false;
+        return Error() << "Send() was called out-of-order";
     }
 
     std::string message(reinterpret_cast<const char*>(data), length);
     if (events_.front().message != message) {
-        return false;
+        return Error() << "Send() message mismatch";
     }
 
     bool return_value = events_.front().status;
     events_.pop();
-    return return_value;
+    if (!return_value) {
+        return Error() << "mocked send failure";
+    }
+    return {};
 }
 
 // Mock out multi-buffer send to be one large send, since that's what it should looks like from
 // the user's perspective.
-bool SocketMockFuzz::Send(std::vector<cutils_socket_buffer_t> buffers) {
+Result<void> SocketMockFuzz::Send(std::vector<cutils_socket_buffer_t> buffers) {
     std::string data;
     for (const auto& buffer : buffers) {
         data.append(reinterpret_cast<const char*>(buffer.data), buffer.length);
@@ -83,18 +86,21 @@ Result<size_t> SocketMockFuzz::Receive(void* data, size_t length, int /*timeout_
 
 void SocketMockFuzz::Close() {}
 
-std::unique_ptr<Socket> SocketMockFuzz::Accept() {
+Result<std::unique_ptr<Socket>> SocketMockFuzz::Accept() {
     if (events_.empty()) {
-        return nullptr;
+        return Error() << "Accept() was called when no events were ready";
     }
 
     if (events_.front().type != EventType::kAccept) {
-        return nullptr;
+        return Error() << "Accept() was called out-of-order";
     }
 
     std::unique_ptr<Socket> sock = std::move(events_.front().sock);
     events_.pop();
-    return sock;
+    if (!sock) {
+        return Error() << "mocked accept failure";
+    }
+    return std::move(sock);
 }
 
 void SocketMockFuzz::ExpectSend(std::string message) {

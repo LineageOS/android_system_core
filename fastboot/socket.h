@@ -50,37 +50,31 @@ class Socket {
   public:
     enum class Protocol { kTcp, kUdp };
 
-    // Returns the socket error message. This must be called immediately after a socket failure
-    // before any other system calls are made.
-    static std::string GetErrorMessage();
-
     // Creates a new client connection. Clients are connected to a specific hostname/port and can
     // only send to that destination.
-    // On failure, |error| is filled (if non-null) and nullptr is returned.
-    static std::unique_ptr<Socket> NewClient(Protocol protocol, const std::string& hostname,
-                                             int port, std::string* error);
+    static Result<std::unique_ptr<Socket>> NewClient(Protocol protocol, const std::string& hostname,
+                                                     int port);
 
     // Creates a new server bound to local |port|. This is only meant for testing, during normal
     // fastboot operation the device acts as the server.
     // A UDP server saves sender addresses in Receive(), and uses the most recent address during
     // calls to Send().
-    static std::unique_ptr<Socket> NewServer(Protocol protocol, int port);
+    static Result<std::unique_ptr<Socket>> NewServer(Protocol protocol, int port);
 
     // Destructor closes the socket if it's open.
     virtual ~Socket();
 
     // Sends |length| bytes of |data|. For TCP sockets this will continue trying to send until all
-    // bytes are transmitted. Returns true on success.
-    virtual bool Send(const void* data, size_t length) = 0;
+    // bytes are transmitted.
+    virtual Result<void> Send(const void* data, size_t length) = 0;
 
     // Sends |buffers| using multi-buffer write, which can be significantly faster than making
     // multiple calls. For UDP sockets |buffers| are all combined into a single datagram; for
-    // TCP sockets this will continue sending until all buffers are fully transmitted. Returns true
-    // on success.
+    // TCP sockets this will continue sending until all buffers are fully transmitted.
     //
     // Note: This is non-functional for UDP server Sockets because it's not currently needed and
     // would require an additional sendto() variation of multi-buffer write.
-    virtual bool Send(std::vector<cutils_socket_buffer_t> buffers) = 0;
+    virtual Result<void> Send(std::vector<cutils_socket_buffer_t> buffers) = 0;
 
     // Waits up to |timeout_ms| to receive up to |length| bytes of data. |timout_ms| of 0 will
     // block forever. Returns the number of bytes received or an error.
@@ -97,8 +91,10 @@ class Socket {
     virtual void Close();
 
     // Accepts an incoming TCP connection. No effect for UDP sockets. Returns a new Socket
-    // connected to the client on success, nullptr on failure.
-    virtual std::unique_ptr<Socket> Accept() { return nullptr; }
+    // connected to the client on success, or an error.
+    virtual Result<std::unique_ptr<Socket>> Accept() {
+        return android::base::Error() << "accept not supported";
+    }
 
     // Returns the local port the Socket is bound to or -1 on error.
     int GetLocalPort();
