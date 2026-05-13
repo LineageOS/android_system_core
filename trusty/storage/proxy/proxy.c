@@ -113,7 +113,7 @@ static const struct option _lopts[] = {
         {0, 0, 0, 0}};
 
 static void show_usage_and_exit(int code) {
-    ALOGE("usage: storageproxyd -d <trusty_dev> -p <data_path> -r <rpmb_dev> -t <dev_type>  [-m "
+    ALOGE("usage: storageproxyd -d <trusty_dev> -p <data_path> [-r <rpmb_dev>] -t <dev_type>  [-m "
           "<file>] [-f <file>:<mapping>]\n");
     ALOGE("Available dev types: mmc, virt\n");
     ALOGE("-f = Maps secure storage files like `0` and `persist/0`\n"
@@ -308,7 +308,7 @@ static void parse_args(int argc, char* argv[]) {
         }
     }
 
-    if (ss_data_root == NULL || trusty_devname == NULL || rpmb_devname == NULL) {
+    if (ss_data_root == NULL || trusty_devname == NULL) {
         ALOGE("missing required argument(s)\n");
         show_usage_and_exit(EXIT_FAILURE);
     }
@@ -316,7 +316,7 @@ static void parse_args(int argc, char* argv[]) {
     ALOGI("starting storageproxyd\n");
     ALOGI("storage data root: %s\n", ss_data_root);
     ALOGI("trusty dev: %s\n", trusty_devname);
-    ALOGI("rpmb dev: %s\n", rpmb_devname);
+    ALOGI("rpmb dev: %s\n", (rpmb_devname != NULL) ? rpmb_devname : "NULL");
     ALOGI("File Mappings: \n");
     const struct storage_mapping_node* curr = storage_mapping_head;
     for (; curr != NULL; curr = curr->next) {
@@ -342,6 +342,7 @@ int main(int argc, char* argv[]) {
 
     /* parse arguments */
     parse_args(argc, argv);
+    bool skip_rpmb = (rpmb_devname == NULL);
 
     /*
      * Start binder threadpool. At least one extra binder thread is needed to
@@ -360,9 +361,11 @@ int main(int argc, char* argv[]) {
     rc = storage_init(ss_data_root, storage_mapping_head, max_file_size_from);
     if (rc < 0) return EXIT_FAILURE;
 
-    /* open rpmb device */
-    rc = rpmb_open(rpmb_devname, dev_type);
-    if (rc < 0) return EXIT_FAILURE;
+    if (!skip_rpmb) {
+        /* open rpmb device */
+        rc = rpmb_open(rpmb_devname, dev_type);
+        if (rc < 0) return EXIT_FAILURE;
+    }
 
     /* connect to Trusty secure storage server */
     rc = ipc_connect(trusty_devname, ss_srv_name);
@@ -381,7 +384,9 @@ int main(int argc, char* argv[]) {
     }
 
     ipc_disconnect();
-    rpmb_close();
+    if (!skip_rpmb) {
+        rpmb_close();
+    }
 
     _exit((rc < 0) ? EXIT_FAILURE : EXIT_SUCCESS);
 }
