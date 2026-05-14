@@ -391,6 +391,8 @@ static bool MkdirAndChown(const std::string& path, mode_t mode, uid_t uid, gid_t
         return false;
     }
 
+    LOG(INFO) << "Created cgroup " << path;
+
     // For isolated apps, this is called from system_server. system_server does not have the
     // capability to lchown files to the isolated app's UID. Since system_server already owns
     // these files, we skip the chown to the app's UID to avoid failures. As a result, isolated
