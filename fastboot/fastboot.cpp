@@ -2143,7 +2143,7 @@ bool should_flash_in_userspace(const ImageSource* source, const std::string& par
         }
         auto metadata = android::fs_mgr::ReadFromImageFile(path);
         if (!metadata) {
-            return false;
+            die("Failed to read super_empty.img metadata.");
         }
         return should_flash_in_userspace(*metadata.get(), partition_name);
     }
@@ -2152,6 +2152,9 @@ bool should_flash_in_userspace(const ImageSource* source, const std::string& par
         return false;
     }
     auto metadata = android::fs_mgr::ReadFromImageBlob(contents.data(), contents.size());
+    if (!metadata) {
+        die("Failed to read super_empty.img metadata.");
+    }
     return should_flash_in_userspace(*metadata.get(), partition_name);
 }
 
