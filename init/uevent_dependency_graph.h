@@ -16,7 +16,6 @@
 
 #pragma once
 
-#include <condition_variable>
 #include <map>
 #include <queue>
 #include <set>
@@ -68,16 +67,6 @@ class UeventDependencyGraph {
     std::optional<Uevent> PopDependencyFreeEvent();
 
     /**
-     * Waits until a dependency-free uevent is available, then retrieves and removes it.
-     *
-     * If no dependency-free events are currently available, this method blocks until one becomes
-     * available (due to a call to Add() or MarkEventCompleted()).
-     *
-     * @return The next available dependency-free uevent.
-     */
-    Uevent WaitDependencyFreeEvent();
-
-    /**
      * Marks a uevent as completed, potentially unblocking dependent events.
      *
      * @param seqnum The sequence number of the uevent that has been completed.
@@ -104,7 +93,6 @@ class UeventDependencyGraph {
      */
     std::optional<Uevent> PopDependencyFreeEventWithoutLock() EXCLUSIVE_LOCKS_REQUIRED(graph_lock_);
 
-    std::condition_variable graph_condvar_;
     std::mutex graph_lock_;
     // Stores all uevents currently in the graph, keyed by sequence number.
     std::map<seqnum_t, Uevent> events_ GUARDED_BY(graph_lock_);
