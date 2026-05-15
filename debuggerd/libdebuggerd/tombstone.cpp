@@ -186,10 +186,61 @@ void engrave_tombstone(unique_fd output_fd, unique_fd proto_fd,
   log.tfd = output_fd.get();
   log.amfd_data = amfd_data;
 
-  tombstone_proto_to_text(
-      tombstone,
-      [&log](const std::string& line, bool should_log) {
-        _LOG(&log, should_log ? logtype::HEADER : logtype::LOGS, "%s\n", line.c_str());
-      },
-      [](const BacktraceFrame&) {});
+  auto symbolize = [](const BacktraceFrame&) { return std::string(); };
+  bool display_sp = false;
+
+  _LOG(&log, logtype::HEADER, "*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***\n");
+  _LOG(&log, logtype::HEADER, "%s", tombstone_proto_to_text::get_header(tombstone).c_str());
+
+  const auto& log_threads = tombstone.threads();
+  auto log_main_thread_it = log_threads.find(tombstone.tid());
+  if (log_main_thread_it == log_threads.end()) {
+    _LOG(&log, logtype::HEADER, "failed to find entry for main thread in tombstone");
+    return;
+  }
+
+  const auto& main_thread = log_main_thread_it->second;
+  auto thread_summary = tombstone_proto_to_text::get_main_thread_summary(symbolize, tombstone,
+                                                                         main_thread, display_sp);
+  _LOG(&log, logtype::HEADER, "%s", thread_summary.c_str());
+  _LOG(&log, logtype::LOGS, "%s", tombstone_proto_to_text::get_logs(tombstone, 50).c_str());
+  _LOG(&log, logtype::LOGS, "%s",
+       tombstone_proto_to_text::get_main_thread_details(tombstone, main_thread).c_str());
+
+  const auto& guest_threads = tombstone.guest_threads();
+  auto main_guest_thread_it = guest_threads.find(tombstone.tid());
+  if (main_guest_thread_it != guest_threads.end()) {
+    auto guest_thread = tombstone_proto_to_text::print_guest_thread(
+        symbolize, tombstone, main_guest_thread_it->second, tombstone.tid(), display_sp);
+    _LOG(&log, logtype::HEADER, "%s", guest_thread.c_str());
+  }
+
+  std::set<pid_t> thread_ids;
+  for (const auto& [tid, _] : log_threads) {
+    if (tid != tombstone.tid()) thread_ids.insert(tid);
+  }
+
+  for (const auto& tid : thread_ids) {
+    _LOG(&log, logtype::LOGS, "--- --- --- --- --- --- --- --- --- --- --- --- --- --- --- ---\n");
+    _LOG(&log, logtype::LOGS, "%s",
+         tombstone_proto_to_text::print_thread(symbolize, tombstone, log_threads.find(tid)->second,
+                                               display_sp)
+             .c_str());
+    auto guest_thread_it = guest_threads.find(tid);
+    if (guest_thread_it != guest_threads.end()) {
+      _LOG(&log, logtype::LOGS, "%s",
+           tombstone_proto_to_text::print_guest_thread(symbolize, tombstone,
+                                                       guest_thread_it->second, tid, display_sp)
+               .c_str());
+    }
+  }
+
+  if (tombstone.open_fds().size() > 0) {
+    _LOG(&log, logtype::LOGS, "\nopen files:\n");
+    for (const auto& fd : tombstone.open_fds()) {
+      _LOG(&log, logtype::LOGS, "%s", tombstone_proto_to_text::print_open_files(fd).c_str());
+    }
+  }
+
+  _LOG(&log, logtype::LOGS, "%s", tombstone_proto_to_text::get_logs(tombstone).c_str());
 }

@@ -1686,9 +1686,7 @@ TEST_F(CrasherTest, seccomp_tombstone_thread_abort) {
 
   std::string result;
   ConsumeFd(std::move(output_fd), &result);
-  ASSERT_MATCH(
-      result,
-      R"(signal 6 \(SIGABRT\))");
+  ASSERT_MATCH(result, R"(signal 6 \(SIGABRT\))");
   ASSERT_BACKTRACE_FRAME(result, "abort");
 }
 
@@ -3203,18 +3201,13 @@ TEST_F(CrasherTest, verify_header) {
   std::string result;
   ConsumeFd(std::move(output_fd), &result);
 
-  std::string match_str = android::base::StringPrintf(
-      "Build fingerprint: '%s'\n",
-      android::base::GetProperty("ro.build.fingerprint", "unknown").c_str());
-
   utsname buf;
   ASSERT_EQ(0, uname(&buf));
-  match_str += android::base::StringPrintf("Kernel Release: '%s'\n", buf.release);
 
-  match_str += android::base::StringPrintf(
-      "Revision: '%s'\n", android::base::GetProperty("ro.revision", "unknown").c_str());
-
-  match_str += android::base::StringPrintf("ABI: '%s'\n", ABI_STRING);
+  std::string match_str =
+      std::format(R"(Build fingerprint: '{}'\nKernel Release: '{}'\nRevision: '{}'\nABI: '{}'\n)",
+                  android::base::GetProperty("ro.build.fingerprint", "unknown"), buf.release,
+                  android::base::GetProperty("ro.revision", "unknown"), ABI_STRING);
 
   ASSERT_MATCH(result, match_str);
 }
