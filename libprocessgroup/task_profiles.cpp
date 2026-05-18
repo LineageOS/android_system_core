@@ -184,6 +184,10 @@ std::string GetCgroupPath(const char* root_cgroup_path, uid_t uid, pid_t pid, bo
                        << ", " << pid << ", " << v2_path << ")";
         }
 
+        if (proc_cgroup_path.empty()) {
+            return constructed_cgroup_path;
+        }
+
         return proc_cgroup_path;
     }
 }
