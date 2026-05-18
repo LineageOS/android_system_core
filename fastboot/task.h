@@ -155,3 +155,15 @@ class WipeTask : public Task {
     const FlashingPlan* fp_;
     const std::string pname_;
 };
+
+class OemTask : public Task {
+  public:
+    OemTask(const FlashingPlan* fp, const std::string& cmd, const std::vector<std::string>& args);
+    void Run() override;
+    std::string ToString() const override;
+
+  private:
+    const FlashingPlan* fp_;
+    const std::string cmd_;
+    const std::vector<std::string> args_;
+};

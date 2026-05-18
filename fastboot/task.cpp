@@ -18,6 +18,7 @@
 
 #include <android-base/file.h>
 #include <android-base/parseint.h>
+#include <android-base/strings.h>
 #include <android-base/unique_fd.h>
 
 #include "fastboot.h"
@@ -489,4 +490,20 @@ void WipeTask::Run() {
 
 std::string WipeTask::ToString() const {
     return "erase " + pname_;
+}
+
+OemTask::OemTask(const FlashingPlan* fp, const std::string& cmd,
+                 const std::vector<std::string>& args)
+    : fp_(fp), cmd_(cmd), args_(args) {};
+
+void OemTask::Run() {
+    std::string cmd = this->ToString();
+    if (fp_->fb->RawCommand(cmd, "") != fastboot::SUCCESS) {
+        LOG(ERROR) << "oem task failed for command: " << cmd;
+    }
+    return;
+}
+
+std::string OemTask::ToString() const {
+    return cmd_ + " " + android::base::Join(args_, " ");
 }
