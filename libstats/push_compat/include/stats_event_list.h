@@ -38,8 +38,7 @@ extern int (*write_to_statsd)(struct iovec* vec, size_t nr);
  * A copy of android_log_event_list class.
  *
  * android_log_event_list is going to be deprecated soon, so copy it here to
- * avoid creating dependency on upstream code. TODO(b/78304629): Rewrite this
- * code.
+ * avoid creating dependency on upstream code.
  */
 class stats_event_list {
   private:
