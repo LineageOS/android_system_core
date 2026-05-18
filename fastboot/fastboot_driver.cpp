@@ -273,8 +273,15 @@ RetCode FastBootDriver::Download(sparse_file* s, bool use_crc, std::string* resp
         return data->self->SparseWriteCallback(data->tpbuf, cbuf, len);
     };
 
-    if (sparse_file_callback(s, true, use_crc, cb, &cb_priv) < 0) {
-        error_ = "Error reading sparse file";
+    int err = sparse_file_callback(s, true, use_crc, cb, &cb_priv);
+    if (err < 0) {
+        if (error_.empty()) {
+            if (err == -1) {
+                error_ = "Error reading sparse file (generic error)";
+            } else {
+                error_ = StringPrintf("Error reading sparse file: %s", strerror(-err));
+            }
+        }
         return IO_ERROR;
     }
 
@@ -619,7 +626,6 @@ int FastBootDriver::SparseWriteCallback(std::vector<char>& tpbuf, const char* da
     }
 
     if (SendBuffer(tpbuf)) {
-        error_ = ErrnoStr("Send failed in SparseWriteCallback()");
         return -1;
     }
     tpbuf.clear();
@@ -629,7 +635,6 @@ int FastBootDriver::SparseWriteCallback(std::vector<char>& tpbuf, const char* da
     size_t nchunks = (len - total) / TRANSPORT_CHUNK_SIZE;
     size_t nbytes = TRANSPORT_CHUNK_SIZE * nchunks;
     if (nbytes && SendBuffer(data + total, nbytes)) {  // Don't send a ZLP
-        error_ = ErrnoStr("Send failed in SparseWriteCallback()");
         return -1;
     }
     total += nbytes;
