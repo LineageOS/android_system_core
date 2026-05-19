@@ -36,25 +36,29 @@ cc_defaults {
 cc_binary {
     name: "modprobe",
     defaults: ["modprobe_binary_defaults"],
-    vendor_ramdisk_available: true,
 }
 
 cc_binary {
     name: "modprobe.recovery",
     defaults: ["modprobe_binary_defaults"],
     recovery: true,
+    static_executable: true,
+    system_shared_libs: [],
 }
 
-// Modprobe for vendor can't have static liblog as it is missing vendor variant.
-// Exclude static liblog and include as shared library.
+// Modprobe for vendor cannot use static liblog or libbase as they are
+// missing vendor static variants. Both must  be excluded from static_libs
+// and explicitly linked as shared libraries.
 cc_binary {
     name: "modprobe_vendor",
     defaults: ["modprobe_binary_defaults"],
     vendor: true,
     exclude_static_libs: [
+        "libbase",
         "liblog",
     ],
     shared_libs: [
+        "libbase",
         "liblog",
     ],
 }
@@ -63,6 +67,14 @@ cc_binary {
     name: "modprobe_ramdisk",
     defaults: ["modprobe_binary_defaults"],
     ramdisk: true,
+    static_executable: true,
+    system_shared_libs: [],
+}
+
+cc_binary {
+    name: "modprobe_vendor_ramdisk",
+    defaults: ["modprobe_binary_defaults"],
+    vendor_ramdisk: true,
     static_executable: true,
     system_shared_libs: [],
 }
