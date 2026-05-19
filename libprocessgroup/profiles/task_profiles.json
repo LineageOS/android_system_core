@@ -31,6 +31,11 @@
       "File": "memory.stat"
     },
     {
+      "Name": "MemCurrent",
+      "Controller": "memory",
+      "File": "memory.current"
+    },
+    {
       "Name": "MemHigh",
       "Controller": "memory",
       "File": "memory.high"
