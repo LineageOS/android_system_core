@@ -54,6 +54,7 @@
 #include "util.h"
 
 using namespace std::chrono_literals;
+using android::base::Errno;
 using android::base::ErrnoError;
 using android::base::Error;
 
@@ -488,26 +489,31 @@ Result<size_t> LinuxUsbTransport::Write(const void* _data, size_t len) {
         }
     };
 
-    auto reap_urb = [&](size_t i) {
+    auto reap_urb = [&](size_t i) -> Result<void> {
         while (pending[i]) {
             struct usbdevfs_urb *urbp;
             int res = ioctl(handle_->desc, USBDEVFS_REAPURB, &urbp);
             if (res != 0) {
                 DBG("ioctl(USBDEVFS_REAPURB) failed\n");
-                return false;
+                return ErrnoError() << "ioctl(USBDEVFS_REAPURB) failed";
             }
             size_t done = (size_t)urbp->usercontext;
             if (done >= 2 || !pending[done]) {
                 DBG("unexpected urb\n");
-                return false;
+                return Error() << "unexpected urb";
             }
-            if (urbp->status != 0 || urbp->actual_length != urbp->buffer_length) {
-                DBG("urb returned error\n");
-                return false;
+            if (urbp->status != 0) {
+                DBG("urb returned error: %d\n", urbp->status);
+                return Error(Errno{-urbp->status}) << "urb returned error";
+            }
+            if (urbp->actual_length != urbp->buffer_length) {
+                DBG("urb short write\n");
+                return Error(Errno{EIO}) << "urb short write: " << urbp->actual_length << " of "
+                                         << urbp->buffer_length;
             }
             pending[done] = false;
         }
-        return true;
+        return {};
     };
 
     if (!submit_urb(0)) {
@@ -517,24 +523,24 @@ Result<size_t> LinuxUsbTransport::Write(const void* _data, size_t len) {
         if (!submit_urb(1)) {
             return ErrnoError() << "submit_urb(1) failed";
         }
-        if (!reap_urb(0)) {
-            return ErrnoError() << "reap_urb(0) failed";
+        if (auto res = reap_urb(0); !res.ok()) {
+            return Error() << "reap_urb(0) failed: " << res.error();
         }
         if (len <= 0) {
-            if (!reap_urb(1)) {
-                return ErrnoError() << "reap_urb(1) failed";
+            if (auto res = reap_urb(1); !res.ok()) {
+                return Error() << "reap_urb(1) failed: " << res.error();
             }
             return count;
         }
         if (!submit_urb(0)) {
             return ErrnoError() << "submit_urb(0) failed";
         }
-        if (!reap_urb(1)) {
-            return ErrnoError() << "reap_urb(1) failed";
+        if (auto res = reap_urb(1); !res.ok()) {
+            return Error() << "reap_urb(1) failed: " << res.error();
         }
     }
-    if (!reap_urb(0)) {
-        return ErrnoError() << "reap_urb(0) failed";
+    if (auto res = reap_urb(0); !res.ok()) {
+        return Error() << "reap_urb(0) failed: " << res.error();
     }
     return count;
 }
