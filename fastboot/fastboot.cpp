@@ -94,7 +94,7 @@ using fastboot::IFastBootDriver;
 using fastboot::SUCCESS;
 using namespace std::placeholders;
 
-#define FASTBOOT_INFO_VERSION 1
+#define FASTBOOT_INFO_VERSION 2
 
 static const char* serial = nullptr;
 
@@ -1682,6 +1682,15 @@ std::unique_ptr<WipeTask> ParseWipeCommand(const FlashingPlan* fp,
     return std::make_unique<WipeTask>(fp, parts[0]);
 }
 
+std::unique_ptr<OemTask> ParseOemCommand(const FlashingPlan* fp,
+                                         const std::vector<std::string>& args) {
+    if (args.empty()) {
+        LOG(ERROR) << "No argumnets provided for oem command in fastboot-info.txt";
+        return nullptr;
+    }
+    return std::make_unique<OemTask>(fp, FB_CMD_OEM, args);
+}
+
 std::unique_ptr<Task> ParseFastbootInfoLine(const FlashingPlan* fp,
                                             const std::vector<std::string>& command) {
     if (command.size() == 0) {
@@ -1697,6 +1706,8 @@ std::unique_ptr<Task> ParseFastbootInfoLine(const FlashingPlan* fp,
         task = std::make_unique<UpdateSuperTask>(fp);
     } else if (command[0] == "erase" && command.size() == 2) {
         task = ParseWipeCommand(fp, std::vector<std::string>{command.begin() + 1, command.end()});
+    } else if (command[0] == "oem" && command.size() > 1) {
+        task = ParseOemCommand(fp, std::vector<std::string>{command.begin() + 1, command.end()});
     }
     if (!task) {
         LOG(ERROR) << "unknown command parsing fastboot-info.txt line: "
@@ -2010,17 +2021,6 @@ static std::string next_arg(std::vector<std::string>* args) {
     std::string result = args->front();
     args->erase(args->begin());
     return result;
-}
-
-static void do_oem_command(IFastBootDriver* fb, const std::string& cmd,
-                           std::vector<std::string>* args) {
-    if (args->empty()) syntax_error("empty oem command");
-
-    std::string command(cmd);
-    while (!args->empty()) {
-        command += " " + next_arg(args);
-    }
-    fb->RawCommand(command, "");
 }
 
 static unsigned fb_get_flash_block_size(IFastBootDriver* fb, std::string name) {
@@ -2591,14 +2591,19 @@ int FastBootTool::Main(int argc, char* argv[]) {
             std::string filename = next_arg(&args);
             fb->Upload(filename);
         } else if (command == FB_CMD_OEM) {
-            do_oem_command(fp->fb, FB_CMD_OEM, &args);
+            if (args.empty()) syntax_error("empty oem command");
+            OemTask task(fp.get(), FB_CMD_OEM, args);
+            task.Run();
+            args.clear();
         } else if (command == "flashing") {
             if (args.empty()) {
                 syntax_error("missing 'flashing' command");
             } else if (args.size() == 1 &&
                        (args[0] == "unlock" || args[0] == "lock" || args[0] == "unlock_critical" ||
                         args[0] == "lock_critical" || args[0] == "get_unlock_ability")) {
-                do_oem_command(fp->fb, "flashing", &args);
+                OemTask task(fp.get(), "flashing", args);
+                task.Run();
+                args.clear();
             } else {
                 syntax_error("unknown 'flashing' command %s", args[0].c_str());
             }
