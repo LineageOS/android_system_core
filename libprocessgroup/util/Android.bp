@@ -48,10 +48,3 @@ cc_library_static {
         "libjsoncpp",
     ],
 }
-
-cc_test {
-    name: "libprocessgroup_util_test",
-    static_libs: ["libprocessgroup_util"],
-    srcs: ["tests/util.cpp"],
-    test_suites: ["general-tests"],
-}

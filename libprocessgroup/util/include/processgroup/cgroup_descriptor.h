@@ -27,8 +27,7 @@
 class CgroupDescriptor {
   public:
     CgroupDescriptor(uint32_t version, const std::string& name, const std::string& path,
-                     mode_t mode, const std::string& uid, const std::string& gid, uint32_t flags,
-                     uint32_t max_activation_depth);
+                     mode_t mode, const std::string& uid, const std::string& gid, uint32_t flags);
 
     const CgroupController* controller() const { return &controller_; }
     mode_t mode() const { return mode_; }
