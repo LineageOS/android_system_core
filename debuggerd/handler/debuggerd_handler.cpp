@@ -233,7 +233,7 @@ class ErrnoRestorer {
 };
 
 extern "C" void* android_fdsan_get_fd_table();
-extern "C" void debuggerd_fallback_handler(siginfo_t*, ucontext_t*, void*);
+extern "C" void debuggerd_fallback_handler(siginfo_t*, ucontext_t*, const debugger_process_info*);
 
 static debuggerd_callbacks_t g_callbacks;
 
@@ -785,7 +785,7 @@ static void debuggerd_signal_handler(int signal_number, siginfo_t* info,
     // This check might be racy if another thread sets NO_NEW_PRIVS, but this should be unlikely,
     // you can only set NO_NEW_PRIVS to 1, and the effect should be at worst a single missing
     // ANR trace.
-    debuggerd_fallback_handler(info, ucontext, process_info.abort_msg);
+    debuggerd_fallback_handler(info, ucontext, &process_info);
     if (no_new_privs && recoverable_gwp_asan_crash) {
       gwp_asan_callbacks.debuggerd_gwp_asan_post_crash_report(info->si_addr);
       return;

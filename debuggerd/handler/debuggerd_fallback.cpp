@@ -333,8 +333,8 @@ static void trace_handler(siginfo_t* info, ucontext_t* ucontext) EXCLUDES(trace_
   tombstoned_notify_completion(tombstone_socket.get());
 }
 
-static void crash_handler(siginfo_t* info, ucontext_t* ucontext, void* abort_message)
-    EXCLUDES(crash_mutex) {
+static void crash_handler(siginfo_t* info, ucontext_t* ucontext,
+                          const debugger_process_info* process_info) EXCLUDES(crash_mutex) {
   crash_mutex.lock();
   if (lock_count++ > 0) {
     async_safe_format_log(ANDROID_LOG_ERROR, "libc", "recursed signal handler call, aborting");
@@ -356,8 +356,7 @@ static void crash_handler(siginfo_t* info, ucontext_t* ucontext, void* abort_mes
   {
     ScopedUseFallbackAllocator allocator;
     if (allocator.enabled()) {
-      engrave_tombstone_ucontext(output_fd.get(), proto_fd.get(),
-                                 reinterpret_cast<uintptr_t>(abort_message), info, ucontext);
+      engrave_tombstone_ucontext(output_fd.get(), proto_fd.get(), process_info, info, ucontext);
     }
   }
   if (tombstoned_connected) {
@@ -369,10 +368,11 @@ static void crash_handler(siginfo_t* info, ucontext_t* ucontext, void* abort_mes
 }
 
 extern "C" void debuggerd_fallback_handler(siginfo_t* info, ucontext_t* ucontext,
-                                           void* abort_message) EXCLUDES(trace_mutex) {
+                                           const debugger_process_info* process_info)
+    EXCLUDES(trace_mutex) {
   if (info->si_signo == BIONIC_SIGNAL_DEBUGGER && info->si_value.sival_ptr != nullptr) {
     return trace_handler(info, ucontext);
   } else {
-    return crash_handler(info, ucontext, abort_message);
+    return crash_handler(info, ucontext, process_info);
   }
 }

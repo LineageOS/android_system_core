@@ -41,6 +41,7 @@
 #include <unwindstack/Error.h>
 #include <unwindstack/Regs.h>
 
+#include "debuggerd/handler.h"
 #include "libdebuggerd/backtrace.h"
 #include "libdebuggerd/open_files_list.h"
 #include "libdebuggerd/utility.h"
@@ -52,8 +53,9 @@ using android::base::unique_fd;
 
 using namespace std::literals::string_literals;
 
-void engrave_tombstone_ucontext(int tombstone_fd, int proto_fd, uint64_t abort_msg_address,
-                                siginfo_t* siginfo, ucontext_t* ucontext) {
+void engrave_tombstone_ucontext(int tombstone_fd, int proto_fd,
+                                const debugger_process_info* process_info, siginfo_t* siginfo,
+                                ucontext_t* ucontext) {
   pid_t uid = getuid();
   pid_t pid = getpid();
   pid_t ppid = getppid();
@@ -127,12 +129,13 @@ void engrave_tombstone_ucontext(int tombstone_fd, int proto_fd, uint64_t abort_m
     return;
   }
 
-  ProcessInfo process_info;
-  process_info.abort_msg_address = abort_msg_address;
+  ProcessInfo proc_info;
+  proc_info.abort_msg_address = reinterpret_cast<uintptr_t>(process_info->abort_msg);
+  proc_info.crash_detail_page = reinterpret_cast<uintptr_t>(process_info->crash_detail_page);
   std::unordered_map<uint64_t, std::string> vmflags;
   get_vmflags(target_tid, vmflags);
   engrave_tombstone(unique_fd(dup(tombstone_fd)), unique_fd(dup(proto_fd)), &unwinder, vmflags,
-                    threads, target_tid, process_info, nullptr, nullptr);
+                    threads, target_tid, proc_info, nullptr, nullptr);
 }
 
 void engrave_tombstone(unique_fd output_fd, unique_fd proto_fd,
