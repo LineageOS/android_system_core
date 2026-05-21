@@ -1487,6 +1487,25 @@ TEST_F(CrasherTest, seccomp_crash) {
   ASSERT_BACKTRACE_FRAME(result, "abort");
 }
 
+TEST_F(CrasherTest, crash_detail_single_seccomp) {
+  StartProcess(
+      []() {
+        android_register_crash_detail_strs("CRASH_DETAIL_NAME", g_crash_detail_value);
+        abort();
+      },
+      &seccomp_fork);
+
+  unique_fd output_fd;
+  StartIntercept(&output_fd);
+  FinishCrasher();
+  AssertDeath(SIGABRT);
+  ASSERT_NO_FATAL_FAILURE(FinishIntercept());
+
+  std::string result;
+  ConsumeFd(std::move(output_fd), &result);
+  ASSERT_MATCH(result, R"(CRASH_DETAIL_NAME: 'crash_detail_value')");
+}
+
 static pid_t seccomp_fork_rlimit() {
   return seccomp_fork_impl([]() {
     struct rlimit rlim = {
