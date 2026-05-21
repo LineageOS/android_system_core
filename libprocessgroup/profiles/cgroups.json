@@ -36,7 +36,6 @@
         "Controller": "memory",
         "Path": ".",
         "NeedsActivation": true,
-        "MaxActivationDepth": 3,
         "Optional": true
       }
     ]
