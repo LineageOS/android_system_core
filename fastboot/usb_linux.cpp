@@ -62,9 +62,9 @@ using android::base::Error;
 
 /* Timeout in seconds for usb_wait_for_disconnect.
  * It doesn't usually take long for a device to disconnect (almost always
- * under 2 seconds) but we'll time out after 3 seconds just in case.
+ * under 2 seconds) but we'll time out after 10 seconds just in case.
  */
-#define WAIT_FOR_DISCONNECT_TIMEOUT  3
+#define WAIT_FOR_DISCONNECT_TIMEOUT 10
 
 #ifdef TRACE_USB
 #define DBG1(x...) fprintf(stderr, x)

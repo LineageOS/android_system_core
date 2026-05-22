@@ -1587,7 +1587,7 @@ bool is_userspace_fastboot(IFastBootDriver* fb) {
 void reboot_to_userspace_fastboot(IFastBootDriver* fb) {
     fb->RebootTo("fastboot");
     if (fb->WaitForDisconnect() != fastboot::SUCCESS) {
-        die("Error waiting for USB disconnect.");
+        fprintf(stderr, "Warning: Error waiting for USB disconnect.\n");
     }
     fb->set_transport(nullptr);
 
