@@ -114,8 +114,12 @@ void FreeRamdisk(DIR* dir, dev_t dev) {
 }
 
 bool ForceNormalBoot(const std::string& cmdline, const std::string& bootconfig) {
-    return bootconfig.find("androidboot.force_normal_boot = \"1\"") != std::string::npos ||
-           cmdline.find("androidboot.force_normal_boot=1") != std::string::npos;
+    std::string value;
+    if (android::fs_mgr::GetBootconfigFromString(bootconfig, "androidboot.force_normal_boot",
+                                                 &value)) {
+        return value == "1";
+    }
+    return cmdline.find("androidboot.force_normal_boot=1") != std::string::npos;
 }
 
 static void Copy(const char* src, const char* dst) {
