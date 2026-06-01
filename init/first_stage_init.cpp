@@ -157,7 +157,7 @@ void PrepareSwitchRoot() {
         LOG(INFO) << "Using generic ramdisk copy of snapuserd " << snapuserd_ramdisk;
         Copy(snapuserd_ramdisk, dst);
     } else if (access(snapuserd, F_OK) == 0) {
-        LOG(INFO) << "Using vendor ramdisk copy of snapuserd " << snapuserd;
+        LOG(WARNING) << "Using vendor ramdisk copy of snapuserd " << snapuserd;
         Copy(snapuserd, dst);
     }
 }
