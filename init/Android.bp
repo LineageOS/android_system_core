@@ -554,6 +554,11 @@ cc_binary {
         "libzstd",
         "update_metadata-protos",
     ],
+
+    cflags: select(release_flag("RELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING"), {
+        true: ["-DRELEASE_ZYGOTE_AWARE_PAGE_TABLE_SHARING"],
+        default: [],
+    }),
 }
 
 cc_binary {
