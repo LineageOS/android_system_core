@@ -190,8 +190,8 @@ bool FirstStageMountAndroid::CreateSnapshotPartitions(SnapshotManager* sm) {
         return false;
     }
 
-    use_snapuserd_ = sm->IsSnapuserdRequired();
-    if (use_snapuserd_) {
+    snapshots_active_ = sm->AreSnapshotsActive();
+    if (snapshots_active_) {
         bool use_ublk = sm->UpdateUsesUblk();
         LOG(INFO) << "using snapuserd in " << (use_ublk ? "UBLK" : "dm-user") << " mode";
         LaunchFirstStageSnapuserd(use_ublk);
@@ -216,7 +216,7 @@ bool FirstStageMountAndroid::CreateSnapshotPartitions(SnapshotManager* sm) {
         return false;
     }
 
-    if (use_snapuserd_) {
+    if (snapshots_active_) {
         CleanupSnapuserdSocket();
     }
     return true;
@@ -295,7 +295,7 @@ void FirstStageMountAndroid::MountOverlays() {
 }
 
 void FirstStageMountAndroid::SaveRamdiskPathToSnapuserd() {
-    if (use_snapuserd_) {
+    if (snapshots_active_) {
         android::init::SaveRamdiskPathToSnapuserd();
     }
 }
