@@ -53,9 +53,6 @@ use crate::error::Error;
 use crate::{args::TracerType, format::RecordsFile};
 use mem::MemTraceSubsystem;
 
-pub(crate) static EXCLUDE_PATHS: &[&str] =
-    &["/dev/", "/proc/", "/sys/", "/tmp/", "/run/", "/config/", "/mnt/", "/storage/"];
-
 /// During record phase, prefetch may modify files under `/sys/kernel/tracing/` to
 /// - change trace buffer size so that we don't lose trace events
 /// - enable a few trace events
@@ -121,7 +118,6 @@ impl Drop for TraceEventFile {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct TracerConfigs {
-    pub excluded_paths: Vec<String>,
     pub buffer_size_file_path: String,
     pub trace_base_path: PathBuf,
     pub trace_events: Vec<String>,
@@ -131,6 +127,8 @@ pub(crate) struct TracerConfigs {
     // the end of run.
     #[allow(dead_code)]
     trace_files: Vec<TraceEventFile>,
+    pub exclude_mount_prefix: Vec<String>,
+    pub include_mount_prefix: Vec<String>,
 }
 
 impl TracerConfigs {
@@ -140,6 +138,8 @@ impl TracerConfigs {
         tracer_type: TracerType,
         trace_mount_point: Option<String>,
         tracing_instance: Option<String>,
+        exclude_mount_prefix: Vec<String>,
+        include_mount_prefix: Vec<String>,
     ) -> Result<Self, Error> {
         static TRACE_MOUNT_POINT: &str = "/sys/kernel/tracing";
 
@@ -170,13 +170,14 @@ impl TracerConfigs {
         }
 
         let mut configs = TracerConfigs {
-            excluded_paths: vec![],
             buffer_size_file_path: TRACE_BUFFER_SIZE_FILE.to_owned(),
             trace_base_path,
             trace_events: vec![],
             mountinfo_path: None,
             trace_operations: HashSet::new(),
             trace_files: vec![],
+            exclude_mount_prefix,
+            include_mount_prefix,
         };
 
         match tracer_type {
@@ -258,6 +259,8 @@ impl Tracer {
         tracer_type: TracerType,
         tracing_instance: Option<String>,
         setup_tracing: bool,
+        exclude_mount_prefix: Vec<String>,
+        include_mount_prefix: Vec<String>,
     ) -> Result<(Self, Sender<()>), Error> {
         /// Trace pipe path relative to trace mount point
         static TRACE_PIPE_PATH: &str = "trace_pipe";
@@ -271,6 +274,8 @@ impl Tracer {
             tracer_type.clone(),
             None,
             tracing_instance,
+            exclude_mount_prefix,
+            include_mount_prefix,
         )?;
 
         let pipe_path = Path::new(&configs.trace_base_path).join(TRACE_PIPE_PATH);
@@ -400,7 +405,7 @@ pub(crate) mod tests {
     use libc::O_DIRECT;
     use nix::sys::stat::{major, minor};
     use nix::unistd::pipe;
-    use rand::distributions::Alphanumeric;
+    use rand::distr::Alphanumeric;
     use rand::Rng;
     use tempfile::NamedTempFile;
 
@@ -462,10 +467,10 @@ pub(crate) mod tests {
         }
 
         if create_mount_point || create_instances {
-            std::fs::write(&base_path.join("buffer_size_kb"), "100").unwrap();
-            std::fs::write(&base_path.join("tracing_on"), "0").unwrap();
-            std::fs::write(&base_path.join("trace"), "0").unwrap();
-            std::fs::write(&base_path.join("trace_pipe"), "0").unwrap();
+            std::fs::write(base_path.join("buffer_size_kb"), "100").unwrap();
+            std::fs::write(base_path.join("tracing_on"), "0").unwrap();
+            std::fs::write(base_path.join("trace"), "0").unwrap();
+            std::fs::write(base_path.join("trace_pipe"), "0").unwrap();
 
             for event in [
                 "events/fs/do_sys_open",
@@ -475,7 +480,7 @@ pub(crate) mod tests {
             ] {
                 let event_path = base_path.join(event);
                 std::fs::create_dir_all(&event_path).unwrap();
-                std::fs::write(&event_path.join("enable"), "0").unwrap();
+                std::fs::write(event_path.join("enable"), "0").unwrap();
             }
         }
         mount_point
@@ -490,6 +495,8 @@ pub(crate) mod tests {
             TracerType::Mem,
             Some(mount_point.to_str().unwrap().to_owned()),
             None,
+            vec![],
+            vec![],
         )
         .unwrap();
     }
@@ -504,6 +511,8 @@ pub(crate) mod tests {
                 TracerType::Mem,
                 Some(mount_point.to_str().unwrap().to_owned()),
                 None,
+                vec![],
+                vec![],
             )
             .unwrap_err()
             .to_string(),
@@ -524,6 +533,8 @@ pub(crate) mod tests {
                 TracerType::Mem,
                 Some(mount_point.to_str().unwrap().to_owned()),
                 Some("my_instance".to_owned()),
+                vec![],
+                vec![],
             )
             .unwrap_err()
             .to_string(),
@@ -542,7 +553,9 @@ pub(crate) mod tests {
             true,
             TracerType::Mem,
             Some(mount_point.to_str().unwrap().to_owned()),
-            None
+            None,
+            vec![],
+            vec![],
         )
         .is_ok());
     }
@@ -555,14 +568,16 @@ pub(crate) mod tests {
             true,
             TracerType::Mem,
             Some(mount_point.to_str().unwrap().to_owned()),
-            Some("my_instance".to_owned())
+            Some("my_instance".to_owned()),
+            vec![],
+            vec![],
         )
         .is_ok())
     }
 
     pub(crate) fn setup_test_dir() -> PathBuf {
         let test_base_dir: String = rand::thread_rng()
-            .sample_iter(&rand::distributions::Alphanumeric)
+            .sample_iter(&rand::distr::Alphanumeric)
             .take(7)
             .map(char::from)
             .collect();
@@ -620,19 +635,19 @@ pub(crate) mod tests {
 
     impl Deref for AlignedBuffer {
         type Target = [u8];
-        // SAFETY:
-        // - self.ptr is a valid pointer obtained from a successful allocation in the new() method.
-        // - self.len is a valid length used for allocation in the new() method.
         fn deref(&self) -> &Self::Target {
+            // SAFETY:
+            // - self.ptr is a valid pointer obtained from a successful allocation in the new() method.
+            // - self.len is a valid length used for allocation in the new() method.
             unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
         }
     }
 
     impl DerefMut for AlignedBuffer {
-        // SAFETY:
-        // - self.ptr is a valid pointer obtained from a successful allocation in the new() method.
-        // - self.len is a valid length used for allocation in the new() method.
         fn deref_mut(&mut self) -> &mut Self::Target {
+            // SAFETY:
+            // - self.ptr is a valid pointer obtained from a successful allocation in the new() method.
+            // - self.len is a valid length used for allocation in the new() method.
             unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
         }
     }
@@ -660,8 +675,12 @@ pub(crate) mod tests {
         base: &Path,
         files: &mut [(NamedTempFile, Vec<Range<u64>>)],
         rf: &RecordsFile,
-    ) -> (RecordsFile, Vec<(PathBuf, Vec<Range<u64>>)>) {
+    ) -> (RecordsFile, Vec<(PathBuf, Vec<Range<u64>>)>, Vec<File>) {
         let mut new_files = vec![];
+        // Some security solution reads every file after it was closed, and
+        // keeping uncaches files open as a workaround to prevent that behavior
+        // from interfering with the test.
+        let mut out_files = vec![];
         for (in_file, ranges) in files {
             let out_path = base.join(in_file.path().file_name().unwrap());
             let mut out_file = OpenOptions::new()
@@ -672,7 +691,7 @@ pub(crate) mod tests {
                 .open(&out_path)
                 .expect("Can't open");
             let page_size = page_size().unwrap() as u64;
-            let in_file_size = in_file.metadata().unwrap().len();
+            let in_file_size = in_file.as_file().metadata().unwrap().len();
             assert_eq!(
                 in_file_size % page_size,
                 0,
@@ -681,10 +700,11 @@ pub(crate) mod tests {
             let out_file_size = in_file_size;
             let mut buf =
                 AlignedBuffer::new(out_file_size.try_into().unwrap(), page_size as usize).unwrap();
-            let _ = in_file.read(&mut *buf).unwrap();
-            out_file.write_all(&*buf).unwrap();
+            let _ = in_file.read(&mut buf).unwrap();
+            out_file.write_all(&buf).unwrap();
 
             new_files.push((out_path, ranges.clone()));
+            out_files.push(out_file);
         }
 
         for inode in rf.inner.inode_map.values() {
@@ -700,7 +720,7 @@ pub(crate) mod tests {
             }
         }
         let modified_rf = modify_records_file(rf, base.to_str().unwrap());
-        (modified_rf, new_files)
+        (modified_rf, new_files, out_files)
     }
 
     // Generates mem trace string from given args. Sometimes injects lines that are of no importance
@@ -864,6 +884,8 @@ pub(crate) mod tests {
             t.clone(),
             Some(trace_mount_point.to_str().unwrap().to_string()),
             None,
+            vec![],
+            vec![],
         )
         .unwrap();
         let mut tempfiles = vec![buffer_size_file];
@@ -909,7 +931,7 @@ pub(crate) mod tests {
         ) {
             writeln!(file, "{}", line).unwrap();
         }
-        file.sync_all().unwrap();
+        file.as_file().sync_all().unwrap();
         file.seek(std::io::SeekFrom::Start(0)).unwrap();
 
         let (mut tracer, exit_evt) =

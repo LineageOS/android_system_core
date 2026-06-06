@@ -118,95 +118,10 @@ TEST(String16Test, Compare) {
     EXPECT_EQ(String16(u"Verify me"), tmp);
 }
 
-TEST(String16Test, StaticString) {
+TEST(String16Test, NonStaticStringIsNotStatic) {
     String16 nonStaticString("NonStatic");
-    StaticString16 staticString(u"Static");
 
-    EXPECT_TRUE(staticString.isStaticString());
     EXPECT_FALSE(nonStaticString.isStaticString());
-}
-
-TEST(String16Test, StaticStringCopy) {
-    StaticString16 tmp(u"Verify me");
-    String16 another = tmp;
-    EXPECT_STR16EQ(u"Verify me", tmp.c_str());
-    EXPECT_STR16EQ(u"Verify me", another.c_str());
-    EXPECT_TRUE(tmp.isStaticString());
-    EXPECT_TRUE(another.isStaticString());
-}
-
-TEST(String16Test, StaticStringMove) {
-    StaticString16 tmp(u"Verify me");
-    String16 another(std::move(tmp));
-    EXPECT_STR16EQ(u"Verify me", another.c_str());
-    EXPECT_TRUE(another.isStaticString());
-}
-
-TEST(String16Test, StaticStringSize) {
-    StaticString16 tmp(u"Verify me");
-    EXPECT_EQ(9U, tmp.size());
-}
-
-TEST(String16Test, StaticStringSetTo) {
-    StaticString16 tmp(u"Verify me");
-    tmp.setTo(u"New content");
-    EXPECT_EQ(11U, tmp.size());
-    EXPECT_STR16EQ(u"New content", tmp);
-    EXPECT_FALSE(tmp.isStaticString());
-}
-
-TEST(String16Test, StaticStringAppend) {
-    StaticString16 tmp(u"Verify me");
-    tmp.append(String16("Hello"));
-    EXPECT_EQ(14U, tmp.size());
-    EXPECT_STR16EQ(u"Verify meHello", tmp.c_str());
-    EXPECT_FALSE(tmp.isStaticString());
-}
-
-TEST(String16Test, StaticStringInsert) {
-    StaticString16 tmp(u"Verify me");
-    tmp.insert(6, u"Insert");
-    EXPECT_EQ(15U, tmp.size());
-    EXPECT_STR16EQ(u"VerifyInsert me", tmp.c_str());
-    EXPECT_FALSE(tmp.isStaticString());
-}
-
-TEST(String16Test, StaticStringReplaceAll) {
-    StaticString16 tmp(u"Verify verify Verify");
-    tmp.replaceAll(u'r', u'!');
-    EXPECT_STR16EQ(u"Ve!ify ve!ify Ve!ify", tmp.c_str());
-    EXPECT_FALSE(tmp.isStaticString());
-}
-
-TEST(String16Test, StaticStringCompare) {
-    StaticString16 tmp(u"Verify me");
-    EXPECT_EQ(String16(u"Verify me"), tmp);
-}
-
-TEST(String16Test, StringSetToStaticString) {
-    StaticString16 tmp(u"Verify me");
-    String16 another(u"nonstatic");
-    another = tmp;
-    EXPECT_STR16EQ(u"Verify me", tmp.c_str());
-    EXPECT_STR16EQ(u"Verify me", another.c_str());
-}
-
-TEST(String16Test, StringCopyAssignFromStaticString) {
-    StaticString16 tmp(u"Verify me");
-    String16 another(u"nonstatic");
-    another = tmp;
-    EXPECT_STR16EQ(u"Verify me", another.c_str());
-    EXPECT_TRUE(another.isStaticString());
-    EXPECT_STR16EQ(u"Verify me", tmp.c_str());
-    EXPECT_TRUE(tmp.isStaticString());
-}
-
-TEST(String16Test, StringMoveAssignFromStaticString) {
-    StaticString16 tmp(u"Verify me");
-    String16 another(u"nonstatic");
-    another = std::move(tmp);
-    EXPECT_STR16EQ(u"Verify me", another.c_str());
-    EXPECT_TRUE(another.isStaticString());
 }
 
 TEST(String16Test, EmptyStringIsStatic) {
@@ -300,4 +215,18 @@ TEST(String16Test, comparisons) {
     EXPECT_TRUE(pair1 != pair2);
     EXPECT_TRUE(pair1 < pair2);
     EXPECT_FALSE(pair1 > pair2);
+}
+
+TEST(String16Test, StaticString) {
+    constexpr String16StaticStorage<10> staticString(u"Verify me");
+    String16 another(staticString);
+    EXPECT_STR16EQ(u"Verify me", another.c_str());
+    EXPECT_TRUE(another.isStaticString());
+}
+
+TEST(String16Test, StaticStringShallowCopy) {
+    constexpr String16StaticStorage<10> staticString(u"Verify me");
+    String16 str1(staticString);
+    String16 str2(staticString);
+    EXPECT_EQ(str1.c_str(), str2.c_str());
 }

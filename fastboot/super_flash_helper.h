@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -37,7 +38,7 @@ class SuperFlashHelper final {
 
     // Note: the SparsePtr if non-null should not outlive SuperFlashHelper, since
     // it depends on open fds and data pointers.
-    SparsePtr GetSparseLayout();
+    std::map<std::string, SparsePtr> GetSparseLayout();
 
     bool WillFlash(const std::string& partition) const {
         return will_flash_.find(partition) != will_flash_.end();
@@ -47,7 +48,7 @@ class SuperFlashHelper final {
     const ImageSource& source_;
     android::fs_mgr::SuperLayoutBuilder builder_;
     std::unique_ptr<android::fs_mgr::LpMetadata> base_metadata_;
-    std::vector<android::fs_mgr::SuperImageExtent> extents_;
+    std::map<std::string, std::vector<android::fs_mgr::SuperImageExtent>> extents_;
 
     // Cache open image fds. This keeps them alive while we flash the sparse
     // file.

@@ -31,6 +31,8 @@
 #include <android-base/parseint.h>
 #include <android-base/stringprintf.h>
 
+using android::base::Error;
+
 namespace tcp {
 
 static constexpr int kProtocolVersion = 1;
@@ -61,17 +63,16 @@ class TcpTransport : public Transport {
 
     ~TcpTransport() override = default;
 
-    ssize_t Read(void* data, size_t length) override;
-    ssize_t Write(const void* data, size_t length) override;
-    int Close() override;
-    int Reset() override;
+    Result<size_t> Read(void* data, size_t length) override;
+    Result<size_t> Write(const void* data, size_t length) override;
+    void Close() override;
+    void Reset() override;
 
   private:
     explicit TcpTransport(std::unique_ptr<Socket> sock) : socket_(std::move(sock)) {}
 
-    // Connects to the device and performs the initial handshake. Returns false and fills |error|
-    // on failure.
-    bool InitializeProtocol(std::string* error);
+    // Connects to the device and performs the initial handshake.
+    Result<void> InitializeProtocol();
 
     std::unique_ptr<Socket> socket_;
     uint64_t message_bytes_left_ = 0;
@@ -83,7 +84,8 @@ std::unique_ptr<TcpTransport> TcpTransport::NewTransport(std::unique_ptr<Socket>
                                                          std::string* error) {
     std::unique_ptr<TcpTransport> transport(new TcpTransport(std::move(socket)));
 
-    if (!transport->InitializeProtocol(error)) {
+    if (auto result = transport->InitializeProtocol(); !result.ok()) {
+        if (error) *error = result.error().message();
         return nullptr;
     }
 
@@ -91,51 +93,50 @@ std::unique_ptr<TcpTransport> TcpTransport::NewTransport(std::unique_ptr<Socket>
 }
 
 // These error strings are checked in tcp_test.cpp and should be kept in sync.
-bool TcpTransport::InitializeProtocol(std::string* error) {
+Result<void> TcpTransport::InitializeProtocol() {
     std::string handshake_message(android::base::StringPrintf("FB%02d", kProtocolVersion));
 
-    if (!socket_->Send(handshake_message.c_str(), kHandshakeLength)) {
-        *error = android::base::StringPrintf("Failed to send initialization message (%s)",
-                                             Socket::GetErrorMessage().c_str());
-        return false;
+    if (auto result = socket_->Send(handshake_message.c_str(), kHandshakeLength); !result.ok()) {
+        return Error() << "Failed to send initialization message (" << result.error().message()
+                       << ")";
     }
 
     char buffer[kHandshakeLength + 1];
     buffer[kHandshakeLength] = '\0';
-    if (socket_->ReceiveAll(buffer, kHandshakeLength, kHandshakeTimeoutMs) != kHandshakeLength) {
-        *error = android::base::StringPrintf(
-                "No initialization message received (%s). Target may not support TCP fastboot",
-                Socket::GetErrorMessage().c_str());
-        return false;
+    auto result = socket_->ReceiveAll(buffer, kHandshakeLength, kHandshakeTimeoutMs);
+    if (!result.ok() || *result != kHandshakeLength) {
+        return Error() << "No initialization message received ("
+                       << (result.ok() ? "incomplete read" : result.error().message())
+                       << "). Target may not support TCP fastboot";
     }
 
     if (memcmp(buffer, "FB", 2) != 0) {
-        *error = "Unrecognized initialization message. Target may not support TCP fastboot";
-        return false;
+        return Error()
+               << "Unrecognized initialization message. Target may not support TCP fastboot";
     }
 
     int version = 0;
     if (!android::base::ParseInt(buffer + 2, &version) || version < kProtocolVersion) {
-        *error = android::base::StringPrintf("Unknown TCP protocol version %s (host version %02d)",
-                                             buffer + 2, kProtocolVersion);
-        return false;
+        return Error() << "Unknown TCP protocol version " << (buffer + 2) << " (host version "
+                       << android::base::StringPrintf("%02d", kProtocolVersion) << ")";
     }
 
-    error->clear();
-    return true;
+    return {};
 }
 
-ssize_t TcpTransport::Read(void* data, size_t length) {
+Result<size_t> TcpTransport::Read(void* data, size_t length) {
     if (socket_ == nullptr) {
-        return -1;
+        return Error() << "socket is closed";
     }
 
     // Unless we're mid-message, read the next 8-byte message length.
     if (message_bytes_left_ == 0) {
         char buffer[8];
-        if (socket_->ReceiveAll(buffer, 8, 0) != 8) {
+        auto result = socket_->ReceiveAll(buffer, 8, 0);
+        if (!result.ok() || *result != 8) {
             Close();
-            return -1;
+            return Error() << "failed to read message length: "
+                           << (result.ok() ? "incomplete read" : result.error().message());
         }
         message_bytes_left_ = ExtractMessageLength(buffer);
     }
@@ -144,48 +145,53 @@ ssize_t TcpTransport::Read(void* data, size_t length) {
     if (length > message_bytes_left_) {
         length = message_bytes_left_;
     }
-    ssize_t bytes_read = socket_->ReceiveAll(data, length, 0);
-    if (bytes_read == -1) {
+    auto result = socket_->ReceiveAll(data, length, 0);
+    if (!result.ok()) {
         Close();
+        return result.error();
     } else {
+        size_t bytes_read = *result;
         message_bytes_left_ -= bytes_read;
+        return bytes_read;
     }
-    return bytes_read;
 }
 
-ssize_t TcpTransport::Write(const void* data, size_t length) {
+Result<size_t> TcpTransport::Write(const void* data, size_t length) {
     if (socket_ == nullptr) {
-        return -1;
+        return Error() << "socket is closed";
     }
 
     // Use multi-buffer writes for better performance.
     char header[8];
     EncodeMessageLength(length, header);
-    if (!socket_->Send(std::vector<cutils_socket_buffer_t>{{header, 8}, {data, length}})) {
+    if (auto result =
+                socket_->Send(std::vector<cutils_socket_buffer_t>{{header, 8}, {data, length}});
+        !result.ok()) {
         Close();
-        return -1;
+        return Error() << "failed to write message: " << result.error().message();
     }
 
     return length;
 }
 
-int TcpTransport::Close() {
+void TcpTransport::Close() {
     if (socket_ == nullptr) {
-        return 0;
+        return;
     }
 
-    int result = socket_->Close();
+    socket_->Close();
     socket_.reset();
-    return result;
 }
 
-int TcpTransport::Reset() {
-    return 0;
-}
+void TcpTransport::Reset() {}
 
 std::unique_ptr<Transport> Connect(const std::string& hostname, int port, std::string* error) {
-    return internal::Connect(Socket::NewClient(Socket::Protocol::kTcp, hostname, port, error),
-                             error);
+    auto result = Socket::NewClient(Socket::Protocol::kTcp, hostname, port);
+    if (!result.ok()) {
+        if (error) *error = result.error().message();
+        return nullptr;
+    }
+    return internal::Connect(std::move(*result), error);
 }
 
 namespace internal {

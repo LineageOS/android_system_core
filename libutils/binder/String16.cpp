@@ -37,7 +37,8 @@
 
 namespace android {
 
-static const StaticString16 emptyString(u"");
+[[clang::no_destroy]] static constexpr String16StaticStorage static_emptyString(u"");
+[[clang::no_destroy]] static const String16 emptyString(static_emptyString);
 static inline char16_t* getEmptyString() {
     return const_cast<char16_t*>(emptyString.c_str());
 }

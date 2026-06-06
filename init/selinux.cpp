@@ -77,8 +77,9 @@
 #include <libsnapshot/snapshot.h>
 #include <selinux/android.h>
 
-#include "block_dev_initializer.h"
 #include "debug_ramdisk.h"
+#include "first_stage_device_initializer.h"
+#include "ota_utils.h"
 #include "reboot_utils.h"
 #include "second_stage_resources.h"
 #include "snapuserd_transition.h"
@@ -246,7 +247,7 @@ bool OpenSplitPolicy(PolicyFile* policy_file) {
     // use_userdebug_policy requires compiling sepolicy with userdebug_plat_sepolicy.cil.
     // Thus it cannot use the precompiled policy from vendor image.
     if (!use_userdebug_policy) {
-        if (auto res = FindPrecompiledSplitPolicy(); res.ok()) {
+        if (auto res = FindPrecompiledSplitPolicy(); res.has_value()) {
             unique_fd fd(open(res->c_str(), O_RDONLY | O_CLOEXEC | O_BINARY));
             if (fd != -1) {
                 policy_file->fd = std::move(fd);
@@ -335,6 +336,10 @@ bool OpenSplitPolicy(PolicyFile* policy_file) {
     std::string genfs_cil_file =
             std::format("/system/etc/selinux/plat_sepolicy_genfs_{}.cil", vendor_genfs_version);
     if (access(genfs_cil_file.c_str(), F_OK) != 0) {
+        if (vendor_genfs_version >= 202504) {
+            LOG(ERROR) << "Missing " << genfs_cil_file;
+            return false;
+        }
         LOG(INFO) << "Missing " << genfs_cil_file << "; skipping";
         genfs_cil_file.clear();
     } else {
@@ -345,7 +350,7 @@ bool OpenSplitPolicy(PolicyFile* policy_file) {
     std::vector<const char*> compile_args {
         "/system/bin/secilc",
         use_userdebug_policy ? *userdebug_plat_sepolicy : plat_policy_cil_file,
-        "-m", "-M", "true", "-G", "-N",
+        "-m", "-M", "true", "-G", "-N", "-v",
         "-c", version_as_string.c_str(),
         plat_mapping_file.c_str(),
         "-o", compiled_sepolicy,
@@ -386,7 +391,7 @@ bool OpenSplitPolicy(PolicyFile* policy_file) {
     }
     compile_args.push_back(nullptr);
 
-    if (!ForkExecveAndWaitForCompletion(compile_args[0], (char**)compile_args.data())) {
+    if (ForkExecveAndWaitForCompletion(compile_args[0], (char**)compile_args.data()) != 0) {
         unlink(compiled_sepolicy);
         return false;
     }
@@ -498,6 +503,7 @@ void SelinuxRestoreContext() {
     RestoreconIfExists(SnapshotManager::GetGlobalRollbackIndicatorPath().c_str(), 0);
     RestoreconIfExists("/metadata/gsi",
                        SELINUX_ANDROID_RESTORECON_RECURSE | SELINUX_ANDROID_RESTORECON_SKIP_SEHASH);
+    RestoreconIfExists(SnapshotManager::GetGlobalMergeReportFilePath().c_str(), 0);
 }
 
 int SelinuxKlogCallback(int type, const char* fmt, ...) {
@@ -623,11 +629,11 @@ void MountMissingSystemPartitions() {
         return;
     }
 
-    BlockDevInitializer block_dev_init;
+    FirstStageDeviceInitializer first_stage_dev_init;
     for (auto& entry : extra_fstab) {
         if (access(entry.blk_device.c_str(), F_OK) != 0) {
             auto block_dev = android::base::Basename(entry.blk_device);
-            if (!block_dev_init.InitDmDevice(block_dev)) {
+            if (!first_stage_dev_init.InitDmDevice(block_dev)) {
                 LOG(ERROR) << "Failed to find device-mapper node: " << block_dev;
                 continue;
             }
@@ -781,7 +787,7 @@ int SetupSelinux(char** argv) {
     SetStdioToDevNull(argv);
     InitKernelLogging(argv);
 
-    if (REBOOT_BOOTLOADER_ON_PANIC) {
+    if (REBOOT_BOOTLOADER_ON_PANIC && !AttemptingToBootNewSlot()) {
         InstallRebootSignalHandlers();
     }
 

@@ -16,8 +16,6 @@
 
 #include <processgroup/util.h>
 
-#include <algorithm>
-#include <iterator>
 #include <optional>
 #include <string_view>
 
@@ -30,7 +28,6 @@
 #include <json/reader.h>
 #include <json/value.h>
 
-#include "../build_flags.h"
 #include "../internal.h"
 
 using android::base::GetUintProperty;
@@ -44,27 +41,6 @@ constexpr const char* TEMPLATE_CGROUPS_DESC_API_FILE = "/etc/task_profiles/cgrou
 // This should match the publicly declared value in processgroup.h,
 // but we don't want this library to depend on libprocessgroup.
 constexpr std::string CGROUPV2_HIERARCHY_NAME_INTERNAL = "cgroup2";
-
-const char SEP = '/';
-
-std::string DeduplicateAndTrimSeparators(const std::string& path) {
-    bool lastWasSep = false;
-    std::string ret;
-
-    std::copy_if(path.begin(), path.end(), std::back_inserter(ret), [&lastWasSep](char c) {
-        if (lastWasSep) {
-            if (c == SEP) return false;
-            lastWasSep = false;
-        } else if (c == SEP) {
-            lastWasSep = true;
-        }
-        return true;
-    });
-
-    if (ret.length() > 1 && ret.back() == SEP) ret.pop_back();
-
-    return ret;
-}
 
 void MergeCgroupToDescriptors(CgroupDescriptorMap* descriptors, const Json::Value& cgroup,
                               const std::string& name, const std::string& root_path,
@@ -92,15 +68,9 @@ void MergeCgroupToDescriptors(CgroupDescriptorMap* descriptors, const Json::Valu
         controller_flags |= CGROUPRC_CONTROLLER_FLAG_OPTIONAL;
     }
 
-    uint32_t max_activation_depth = UINT32_MAX;
-    if (cgroup.isMember("MaxActivationDepth")) {
-        max_activation_depth = cgroup["MaxActivationDepth"].asUInt();
-    }
-
     CgroupDescriptor descriptor(
             cgroups_version, name, path, std::strtoul(cgroup["Mode"].asString().c_str(), 0, 8),
-            cgroup["UID"].asString(), cgroup["GID"].asString(), controller_flags,
-            max_activation_depth);
+            cgroup["UID"].asString(), cgroup["GID"].asString(), controller_flags);
 
     auto iter = descriptors->find(name);
     if (iter == descriptors->end()) {
@@ -176,17 +146,6 @@ static std::optional<std::map<MountDir, MountOpts>> ReadCgroupV1Mounts() {
 
 }  // anonymous namespace
 
-
-unsigned int GetCgroupDepth(const std::string& controller_root, const std::string& cgroup_path) {
-    const std::string deduped_root = DeduplicateAndTrimSeparators(controller_root);
-    const std::string deduped_path = DeduplicateAndTrimSeparators(cgroup_path);
-
-    if (deduped_root.empty() || deduped_path.empty() || !deduped_path.starts_with(deduped_root))
-        return 0;
-
-    return std::count(deduped_path.begin() + deduped_root.size(), deduped_path.end(), SEP);
-}
-
 bool ReadDescriptors(CgroupDescriptorMap* descriptors) {
     // load system cgroup descriptors
     if (!ReadDescriptorsFromFile(CGROUPS_DESC_FILE, descriptors)) {
@@ -235,10 +194,8 @@ bool ReadDescriptors(CgroupDescriptorMap* descriptors) {
 bool ActivateControllers(const std::string& path, const CgroupDescriptorMap& descriptors) {
     for (const auto& [name, descriptor] : descriptors) {
         const uint32_t flags = descriptor.controller()->flags();
-        const uint32_t max_activation_depth = descriptor.controller()->max_activation_depth();
-        const unsigned int depth = GetCgroupDepth(descriptor.controller()->path(), path);
 
-        if (flags & CGROUPRC_CONTROLLER_FLAG_NEEDS_ACTIVATION && depth < max_activation_depth) {
+        if (flags & CGROUPRC_CONTROLLER_FLAG_NEEDS_ACTIVATION) {
             std::string str("+");
             str.append(descriptor.controller()->name());
             if (!android::base::WriteStringToFile(str, path + "/cgroup.subtree_control")) {

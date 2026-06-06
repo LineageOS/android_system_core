@@ -44,6 +44,7 @@
 #include <linux/usb/ch9.h>
 
 #include <android-base/file.h>
+#include <android-base/logging.h>
 #include <android-base/stringprintf.h>
 #include <chrono>
 #include <memory>
@@ -53,14 +54,17 @@
 #include "util.h"
 
 using namespace std::chrono_literals;
+using android::base::Errno;
+using android::base::ErrnoError;
+using android::base::Error;
 
 #define MAX_RETRIES 2
 
 /* Timeout in seconds for usb_wait_for_disconnect.
  * It doesn't usually take long for a device to disconnect (almost always
- * under 2 seconds) but we'll time out after 3 seconds just in case.
+ * under 2 seconds) but we'll time out after 10 seconds just in case.
  */
-#define WAIT_FOR_DISCONNECT_TIMEOUT  3
+#define WAIT_FOR_DISCONNECT_TIMEOUT 10
 
 #ifdef TRACE_USB
 #define DBG1(x...) fprintf(stderr, x)
@@ -110,11 +114,11 @@ class LinuxUsbTransport : public UsbTransport {
         : handle_(std::move(handle)), ms_timeout_(ms_timeout) {}
     ~LinuxUsbTransport() override;
 
-    ssize_t Read(void* data, size_t len) override;
-    ssize_t Write(const void* data, size_t len) override;
-    int Close() override;
-    int Reset() override;
-    int WaitForDisconnect() override;
+    Result<size_t> Read(void* data, size_t len) override;
+    Result<size_t> Write(const void* data, size_t len) override;
+    void Close() override;
+    void Reset() override;
+    Result<void> WaitForDisconnect() override;
 
   private:
     std::unique_ptr<usb_handle> handle_;
@@ -152,10 +156,50 @@ static int check(void *_desc, int len, unsigned type, int size)
     return 0;
 }
 
+static int read_sysfs_string(const char *sysfs_name, const char *sysfs_node,
+                             char* buf, int bufsize)
+{
+    char path[80];
+    int fd, n;
+
+    snprintf(path, sizeof(path),
+             "/sys/bus/usb/devices/%s/%s", sysfs_name, sysfs_node);
+    path[sizeof(path) - 1] = '\0';
+
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return -1;
+
+    n = read(fd, buf, bufsize - 1);
+    close(fd);
+
+    if (n < 0)
+        return -1;
+
+    buf[n] = '\0';
+
+    return n;
+}
+
+static int read_sysfs_number(const char *sysfs_name, const char *sysfs_node)
+{
+    char buf[16];
+    int value;
+
+    if (read_sysfs_string(sysfs_name, sysfs_node, buf, sizeof(buf)) < 0)
+        return -1;
+
+    if (sscanf(buf, "%d", &value) != 1)
+        return -1;
+
+    return value;
+}
+
 static int filter_usb_device(char* sysfs_name,
                              char *ptr, int len, int writable,
                              ifc_match_func callback,
-                             int *ept_in_id, int *ept_out_id, int *ifc_id)
+                             int *ept_in_id, int *ept_out_id, int *ifc_id,
+                             int *cfg_id, int *alt_ifc_id)
 {
     struct usb_device_descriptor *dev;
     struct usb_config_descriptor *cfg;
@@ -164,7 +208,6 @@ static int filter_usb_device(char* sysfs_name,
     struct usb_ifc_info info;
 
     int in, out;
-    unsigned i;
     unsigned e;
 
     if (check(ptr, len, USB_DT_DEVICE, USB_DT_DEVICE_SIZE))
@@ -173,11 +216,35 @@ static int filter_usb_device(char* sysfs_name,
     len -= dev->bLength;
     ptr += dev->bLength;
 
-    if (check(ptr, len, USB_DT_CONFIG, USB_DT_CONFIG_SIZE))
+    *cfg_id = read_sysfs_number(sysfs_name, "bConfigurationValue");
+    if (*cfg_id == -1)
         return -1;
-    cfg = (struct usb_config_descriptor *)ptr;
-    len -= cfg->bLength;
-    ptr += cfg->bLength;
+
+    // Find the active configuration
+    do {
+        if (check(ptr, len, USB_DT_CONFIG, USB_DT_CONFIG_SIZE))
+            return -1;
+        cfg = (struct usb_config_descriptor *)ptr;
+        if (cfg->bConfigurationValue == *cfg_id) {
+            // This is the configuration we are looking for
+            len -= cfg->bLength;
+            ptr += cfg->bLength;
+            break;
+        }
+        // Skip this configuration
+        len -= cfg->wTotalLength;
+        ptr += cfg->wTotalLength;
+    } while (1);
+
+    // There is less data then it should be based on config descriptor.
+    if (len < cfg->wTotalLength - cfg->bLength) {
+        DBG("Config %d has 0x%x bytes length, but only 0x%x bytes are left\n",
+            cfg->bConfigurationValue, cfg->wTotalLength, len + cfg->bLength);
+        return -1;
+    }
+
+    // At this point, only interfaces within active configuration are interesting.
+    len = cfg->wTotalLength - cfg->bLength;
 
     info.dev_vendor = dev->idVendor;
     info.dev_product = dev->idProduct;
@@ -196,40 +263,25 @@ static int filter_usb_device(char* sysfs_name,
      */
     info.serial_number[0] = '\0';
     if (dev->iSerialNumber) {
-        char path[80];
-        int fd;
+        int chars_read = read_sysfs_string(sysfs_name, "serial", info.serial_number,
+                                           sizeof(info.serial_number) - 1);
 
-        snprintf(path, sizeof(path),
-                 "/sys/bus/usb/devices/%s/serial", sysfs_name);
-        path[sizeof(path) - 1] = '\0';
-
-        fd = open(path, O_RDONLY);
-        if (fd >= 0) {
-            int chars_read = read(fd, info.serial_number,
-                                  sizeof(info.serial_number) - 1);
-            close(fd);
-
-            if (chars_read <= 0)
-                info.serial_number[0] = '\0';
-            else if (info.serial_number[chars_read - 1] == '\n') {
-                // strip trailing newline
-                info.serial_number[chars_read - 1] = '\0';
-            }
+        if (chars_read > 0 && info.serial_number[chars_read - 1] == '\n') {
+            // strip trailing newline
+            info.serial_number[chars_read - 1] = '\0';
         }
     }
 
-    for(i = 0; i < cfg->bNumInterfaces; i++) {
-
-        while (len > 0) {
-	        struct usb_descriptor_header *hdr = (struct usb_descriptor_header *)ptr;
-            if (check(hdr, len, USB_DT_INTERFACE, USB_DT_INTERFACE_SIZE) == 0)
-                break;
+    while (len > 0) {
+        struct usb_descriptor_header *hdr = (struct usb_descriptor_header *)ptr;
+        if (check(hdr, len, USB_DT_INTERFACE, USB_DT_INTERFACE_SIZE)) {
+            // This code parses only standard interfaces, skip everything else
+            // (e.g interface association descriptor).
             len -= hdr->bLength;
             ptr += hdr->bLength;
+            DBG("Skip interface of type 0x%02x\n", hdr->bDescriptorType);
+            continue;
         }
-
-        if (len <= 0)
-            return -1;
 
         ifc = (struct usb_interface_descriptor *)ptr;
         len -= ifc->bLength;
@@ -291,50 +343,12 @@ static int filter_usb_device(char* sysfs_name,
             *ept_in_id = in;
             *ept_out_id = out;
             *ifc_id = ifc->bInterfaceNumber;
+            *alt_ifc_id = ifc->bAlternateSetting;
             return 0;
         }
     }
 
     return -1;
-}
-
-static int read_sysfs_string(const char *sysfs_name, const char *sysfs_node,
-                             char* buf, int bufsize)
-{
-    char path[80];
-    int fd, n;
-
-    snprintf(path, sizeof(path),
-             "/sys/bus/usb/devices/%s/%s", sysfs_name, sysfs_node);
-    path[sizeof(path) - 1] = '\0';
-
-    fd = open(path, O_RDONLY);
-    if (fd < 0)
-        return -1;
-
-    n = read(fd, buf, bufsize - 1);
-    close(fd);
-
-    if (n < 0)
-        return -1;
-
-    buf[n] = '\0';
-
-    return n;
-}
-
-static int read_sysfs_number(const char *sysfs_name, const char *sysfs_node)
-{
-    char buf[16];
-    int value;
-
-    if (read_sysfs_string(sysfs_name, sysfs_node, buf, sizeof(buf)) < 0)
-        return -1;
-
-    if (sscanf(buf, "%d", &value) != 1)
-        return -1;
-
-    return value;
 }
 
 /* Given the name of a USB device in sysfs, get the name for the same
@@ -362,7 +376,7 @@ static std::unique_ptr<usb_handle> find_usb_device(const char* base, ifc_match_f
     std::unique_ptr<usb_handle> usb;
     char devname[64];
     char desc[1024];
-    int n, in, out, ifc;
+    int n, in, out, ifc, cfg, alt_ifc;
 
     struct dirent *de;
     int fd;
@@ -389,7 +403,8 @@ static std::unique_ptr<usb_handle> find_usb_device(const char* base, ifc_match_f
 
             n = read(fd, desc, sizeof(desc));
 
-            if (filter_usb_device(de->d_name, desc, n, writable, callback, &in, &out, &ifc) == 0) {
+            if (filter_usb_device(de->d_name, desc, n, writable, callback,
+                                  &in, &out, &ifc, &cfg, &alt_ifc) == 0) {
                 usb.reset(new usb_handle());
                 strcpy(usb->fname, devname);
                 usb->ep_in = in;
@@ -401,6 +416,26 @@ static std::unique_ptr<usb_handle> find_usb_device(const char* base, ifc_match_f
                     close(fd);
                     usb.reset();
                     continue;
+                }
+                if (read_sysfs_number(de->d_name, "bConfigurationValue") != cfg) {
+                    // Someone changed configuration before we claimed the interface
+                    close(fd);
+                    usb.reset();
+                    continue;
+                }
+                // Select alternate setting if it is not default.
+                if (alt_ifc != 0) {
+                    struct usbdevfs_setinterface set_ifc = {
+                        .interface = (unsigned int)ifc,
+                        .altsetting = (unsigned int)alt_ifc,
+                    };
+
+                    n = ioctl(fd, USBDEVFS_SETINTERFACE, &set_ifc);
+                    if (n != 0) {
+                        close(fd);
+                        usb.reset();
+                        continue;
+                    }
                 }
             } else {
                 close(fd);
@@ -415,15 +450,14 @@ LinuxUsbTransport::~LinuxUsbTransport() {
     Close();
 }
 
-ssize_t LinuxUsbTransport::Write(const void* _data, size_t len)
-{
+Result<size_t> LinuxUsbTransport::Write(const void* _data, size_t len) {
     unsigned char *data = (unsigned char*) _data;
     unsigned count = 0;
     struct usbdevfs_urb urb[2] = {};
     bool pending[2] = {};
 
     if (handle_->ep_out == 0 || handle_->desc == -1) {
-        return -1;
+        return Error() << "endpoint or descriptor invalid";
     }
 
     auto submit_urb = [&](size_t i) {
@@ -455,66 +489,70 @@ ssize_t LinuxUsbTransport::Write(const void* _data, size_t len)
         }
     };
 
-    auto reap_urb = [&](size_t i) {
+    auto reap_urb = [&](size_t i) -> Result<void> {
         while (pending[i]) {
             struct usbdevfs_urb *urbp;
             int res = ioctl(handle_->desc, USBDEVFS_REAPURB, &urbp);
             if (res != 0) {
                 DBG("ioctl(USBDEVFS_REAPURB) failed\n");
-                return false;
+                return ErrnoError() << "ioctl(USBDEVFS_REAPURB) failed";
             }
             size_t done = (size_t)urbp->usercontext;
             if (done >= 2 || !pending[done]) {
                 DBG("unexpected urb\n");
-                return false;
+                return Error() << "unexpected urb";
             }
-            if (urbp->status != 0 || urbp->actual_length != urbp->buffer_length) {
-                DBG("urb returned error\n");
-                return false;
+            if (urbp->status != 0) {
+                DBG("urb returned error: %d\n", urbp->status);
+                return Error(Errno{-urbp->status}) << "urb returned error";
+            }
+            if (urbp->actual_length != urbp->buffer_length) {
+                DBG("urb short write\n");
+                return Error(Errno{EIO}) << "urb short write: " << urbp->actual_length << " of "
+                                         << urbp->buffer_length;
             }
             pending[done] = false;
         }
-        return true;
+        return {};
     };
 
     if (!submit_urb(0)) {
-        return -1;
+        return ErrnoError() << "submit_urb(0) failed";
     }
     while (len > 0) {
         if (!submit_urb(1)) {
-            return -1;
+            return ErrnoError() << "submit_urb(1) failed";
         }
-        if (!reap_urb(0)) {
-            return -1;
+        if (auto res = reap_urb(0); !res.ok()) {
+            return Error() << "reap_urb(0) failed: " << res.error();
         }
         if (len <= 0) {
-            if (!reap_urb(1)) {
-                return -1;
+            if (auto res = reap_urb(1); !res.ok()) {
+                return Error() << "reap_urb(1) failed: " << res.error();
             }
             return count;
         }
         if (!submit_urb(0)) {
-            return -1;
+            return ErrnoError() << "submit_urb(0) failed";
         }
-        if (!reap_urb(1)) {
-            return -1;
+        if (auto res = reap_urb(1); !res.ok()) {
+            return Error() << "reap_urb(1) failed: " << res.error();
         }
     }
-    if (!reap_urb(0)) {
-        return -1;
+    if (auto res = reap_urb(0); !res.ok()) {
+        return Error() << "reap_urb(0) failed: " << res.error();
     }
     return count;
 }
 
-ssize_t LinuxUsbTransport::Read(void* _data, size_t len)
-{
+Result<size_t> LinuxUsbTransport::Read(void* _data, size_t len) {
     unsigned char *data = (unsigned char*) _data;
     unsigned count = 0;
     struct usbdevfs_bulktransfer bulk;
     int n, retry;
 
     if (handle_->ep_in == 0 || handle_->desc == -1) {
-        return -1;
+        return Error() << "endpoint or descriptor invalid";
     }
 
     while (len > 0) {
@@ -533,7 +571,7 @@ ssize_t LinuxUsbTransport::Read(void* _data, size_t len)
 
             if (n < 0) {
                 DBG1("ERROR: n = %d, errno = %d (%s)\n",n, errno, strerror(errno));
-                if (++retry > MAX_RETRIES) return -1;
+                if (++retry > MAX_RETRIES) return ErrnoError() << "usb_read failed";
                 std::this_thread::sleep_for(100ms);
             }
         } while (n < 0);
@@ -547,11 +585,10 @@ ssize_t LinuxUsbTransport::Read(void* _data, size_t len)
         }
     }
 
-    return count;
+    return static_cast<size_t>(count);
 }
 
-int LinuxUsbTransport::Close()
-{
+void LinuxUsbTransport::Close() {
     int fd;
 
     fd = handle_->desc;
@@ -560,18 +597,13 @@ int LinuxUsbTransport::Close()
         close(fd);
         DBG("[ usb closed %d ]\n", fd);
     }
-
-    return 0;
 }
 
-int LinuxUsbTransport::Reset() {
-    int ret = 0;
+void LinuxUsbTransport::Reset() {
     // We reset the USB connection
-    if ((ret = ioctl(handle_->desc, USBDEVFS_RESET, 0))) {
-        return ret;
+    if (ioctl(handle_->desc, USBDEVFS_RESET, 0)) {
+        PLOG(ERROR) << "ioctl(USBDEVFS_RESET) failed";
     }
-
-    return 0;
 }
 
 std::unique_ptr<UsbTransport> usb_open(ifc_match_func callback, uint32_t timeout_ms) {
@@ -587,14 +619,12 @@ std::unique_ptr<UsbTransport> usb_open(ifc_match_func callback, uint32_t timeout
 
 /* Wait for the system to notice the device is gone, so that a subsequent
  * fastboot command won't try to access the device before it's rebooted.
- * Returns 0 for success, -1 for timeout.
  */
-int LinuxUsbTransport::WaitForDisconnect()
-{
-  double deadline = now() + WAIT_FOR_DISCONNECT_TIMEOUT;
-  while (now() < deadline) {
-    if (access(handle_->fname, F_OK)) return 0;
-    std::this_thread::sleep_for(50ms);
-  }
-  return -1;
+Result<void> LinuxUsbTransport::WaitForDisconnect() {
+    double deadline = now() + WAIT_FOR_DISCONNECT_TIMEOUT;
+    while (now() < deadline) {
+        if (access(handle_->fname, F_OK)) return {};
+        std::this_thread::sleep_for(50ms);
+    }
+    return Error() << "timeout";
 }

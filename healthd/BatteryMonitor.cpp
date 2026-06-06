@@ -16,13 +16,14 @@
 
 #define LOG_TAG "healthd"
 
-#include <healthd/healthd.h>
 #include <healthd/BatteryMonitor.h>
+#include <healthd/healthd.h>
 
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <glob.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/types.h>
@@ -47,6 +48,8 @@
 
 #define POWER_SUPPLY_SUBSYSTEM "power_supply"
 #define POWER_SUPPLY_SYSFS_PATH "/sys/class/" POWER_SUPPLY_SUBSYSTEM
+#define DEV_GLOB "/sys/devices/platform/*gcdd/system_dev_stat"
+#define CDD_SYSTEM_DEVICE_TEMP 8
 #define FAKE_BATTERY_CAPACITY 42
 #define FAKE_BATTERY_TEMPERATURE 424
 #define MILLION 1.0e6
@@ -119,19 +122,18 @@ struct SysfsStringEnumMap {
 template <typename T>
 static std::optional<T> mapSysfsString(const char* str, SysfsStringEnumMap<T> map[]) {
     for (int i = 0; map[i].s; i++)
-        if (!strcmp(str, map[i].s))
-            return map[i].val;
+        if (!strcmp(str, map[i].s)) return map[i].val;
 
     return std::nullopt;
 }
 
 static void initHealthInfo(HealthInfo* health_info) {
     *health_info = {
+            .batteryStatus = BatteryStatus::UNKNOWN,
+            .batteryHealth = BatteryHealth::UNKNOWN,
             .batteryCapacityLevel = BatteryCapacityLevel::UNSUPPORTED,
             .batteryChargeTimeToFullNowSeconds =
                     (int64_t)HealthInfo::BATTERY_CHARGE_TIME_TO_FULL_NOW_SECONDS_UNSUPPORTED,
-            .batteryStatus = BatteryStatus::UNKNOWN,
-            .batteryHealth = BatteryHealth::UNKNOWN,
             .batteryHealthData = std::nullopt,
     };
 }
@@ -142,8 +144,20 @@ BatteryMonitor::BatteryMonitor()
       mBatteryFixedCapacity(0),
       mBatteryFixedTemperature(0),
       mBatteryHealthStatus(BatteryMonitor::BH_UNKNOWN),
-      mHealthInfo(std::make_unique<HealthInfo>()) {
+      mHealthInfo(std::make_unique<HealthInfo>()),
+      mLastGoodBatteryLevel(std::nullopt) {
     initHealthInfo(mHealthInfo.get());
+    glob_t globbuf;
+    int ret = glob(DEV_GLOB, GLOB_MARK, nullptr, &globbuf);
+    if (ret) {
+        KLOG_ERROR(LOG_TAG, "Failed to lookup glob %s: %d\n", DEV_GLOB, ret);
+    } else {
+        for (int i = 0; globbuf.gl_pathv[i]; i++) {
+            if (access(globbuf.gl_pathv[i], F_OK) == 0) {
+                mDevPath = String8(globbuf.gl_pathv[i]);
+            }
+        }
+    }
 }
 
 BatteryMonitor::~BatteryMonitor() {}
@@ -156,6 +170,23 @@ HealthInfo_2_1 BatteryMonitor::getHealthInfo_2_1() const {
 
 const HealthInfo& BatteryMonitor::getHealthInfo() const {
     return *mHealthInfo;
+}
+
+static base::Result<int, base::Errno, false> readFromFile(const String8& path, std::string* buf) {
+    buf->clear();
+
+    if (path.empty()) return base::ResultError<base::Errno, false>(ENOENT);
+
+    if (android::base::ReadFileToString(path.c_str(), buf)) {
+        *buf = android::base::Trim(*buf);
+    } else {
+        return base::ErrnoError();
+    }
+    return buf->length();
+}
+
+static bool writeToFile(const String8& path, int32_t in_value) {
+    return android::base::WriteStringToFile(std::to_string(in_value), path.c_str());
 }
 
 BatteryStatus getBatteryStatus(const char* status) {
@@ -171,7 +202,7 @@ BatteryStatus getBatteryStatus(const char* status) {
     auto ret = mapSysfsString(status, batteryStatusMap);
     if (!ret) {
         KLOG_WARNING(LOG_TAG, "Unknown battery status '%s'\n", status);
-        *ret = BatteryStatus::UNKNOWN;
+        ret = BatteryStatus::UNKNOWN;
     }
 
     return *ret;
@@ -191,7 +222,7 @@ BatteryCapacityLevel getBatteryCapacityLevel(const char* capacityLevel) {
     auto ret = mapSysfsString(capacityLevel, batteryCapacityLevelMap);
     if (!ret) {
         KLOG_WARNING(LOG_TAG, "Unsupported battery capacity level '%s'\n", capacityLevel);
-        *ret = BatteryCapacityLevel::UNSUPPORTED;
+        ret = BatteryCapacityLevel::UNSUPPORTED;
     }
 
     return *ret;
@@ -217,7 +248,7 @@ BatteryHealth getBatteryHealth(const char* status) {
     auto ret = mapSysfsString(status, batteryHealthMap);
     if (!ret) {
         KLOG_WARNING(LOG_TAG, "Unknown battery health '%s'\n", status);
-        *ret = BatteryHealth::UNKNOWN;
+        ret = BatteryHealth::UNKNOWN;
     }
 
     return *ret;
@@ -246,14 +277,18 @@ BatteryHealth getBatteryHealthStatus(int status) {
 
 BatteryChargingPolicy getBatteryChargingPolicy(const char* chargingPolicy) {
     static SysfsStringEnumMap<BatteryChargingPolicy> batteryChargingPolicyMap[] = {
-            {"0", BatteryChargingPolicy::INVALID},   {"1", BatteryChargingPolicy::DEFAULT},
-            {"2", BatteryChargingPolicy::LONG_LIFE}, {"3", BatteryChargingPolicy::ADAPTIVE},
+            {"0", BatteryChargingPolicy::INVALID},
+            {"1", BatteryChargingPolicy::DEFAULT},
+            {"2", BatteryChargingPolicy::ADAPTIVE},
+            {"3", BatteryChargingPolicy::ADAPTIVE},
+            {"4", BatteryChargingPolicy::LONG_LIFE},
+            {"5", BatteryChargingPolicy::FORCE_FULL_CHARGE},
             {NULL, BatteryChargingPolicy::DEFAULT},
     };
 
     auto ret = mapSysfsString(chargingPolicy, batteryChargingPolicyMap);
     if (!ret) {
-        *ret = BatteryChargingPolicy::DEFAULT;
+        ret = BatteryChargingPolicy::DEFAULT;
     }
 
     return *ret;
@@ -269,25 +304,13 @@ BatteryChargingState getBatteryChargingState(const char* chargingState) {
 
     auto ret = mapSysfsString(chargingState, batteryChargingStateMap);
     if (!ret) {
-        *ret = BatteryChargingState::NORMAL;
+        ret = BatteryChargingState::NORMAL;
     }
 
     return *ret;
 }
 
-static int readFromFile(const String8& path, std::string* buf) {
-    buf->clear();
-    if (android::base::ReadFileToString(path.c_str(), buf)) {
-        *buf = android::base::Trim(*buf);
-    }
-    return buf->length();
-}
-
-static bool writeToFile(const String8& path, int32_t in_value) {
-    return android::base::WriteStringToFile(std::to_string(in_value), path.c_str());
-}
-
-static BatteryMonitor::PowerSupplyType readPowerSupplyType(const String8& path) {
+static BatteryMonitor::PowerSupplyType readRawPowerSupplyType(const String8& path) {
     static SysfsStringEnumMap<int> supplyTypeMap[] = {
             {"Unknown", BatteryMonitor::ANDROID_POWER_SUPPLY_TYPE_UNKNOWN},
             {"Battery", BatteryMonitor::ANDROID_POWER_SUPPLY_TYPE_BATTERY},
@@ -307,39 +330,70 @@ static BatteryMonitor::PowerSupplyType readPowerSupplyType(const String8& path) 
     };
     std::string buf;
 
-    if (readFromFile(path, &buf) <= 0) {
+    if (!readFromFile(path, &buf).has_value()) {
         return BatteryMonitor::ANDROID_POWER_SUPPLY_TYPE_UNKNOWN;
     }
 
     auto ret = mapSysfsString(buf.c_str(), supplyTypeMap);
     if (!ret) {
         KLOG_WARNING(LOG_TAG, "Unknown power supply type '%s'\n", buf.c_str());
-        *ret = BatteryMonitor::ANDROID_POWER_SUPPLY_TYPE_UNKNOWN;
+        ret = BatteryMonitor::ANDROID_POWER_SUPPLY_TYPE_UNKNOWN;
     }
 
     return static_cast<BatteryMonitor::PowerSupplyType>(*ret);
 }
 
-static bool getBooleanField(const String8& path) {
+static BatteryMonitor::PowerSupplyType readPowerSupplyType(String8& path, const char* const name) {
+    path.clear();
+    path.appendFormat("%s/%s/type", POWER_SUPPLY_SYSFS_PATH, name);
+    auto out = readRawPowerSupplyType(path);
+
+    if (out == BatteryMonitor::PowerSupplyType::ANDROID_POWER_SUPPLY_TYPE_UNKNOWN) {
+        // An is_dock property can also say that the power supply is a dock,
+        // as long as it is not another known type.
+        path.clear();
+        path.appendFormat("%s/%s/is_dock", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) {
+            out = BatteryMonitor::PowerSupplyType::ANDROID_POWER_SUPPLY_TYPE_DOCK;
+        }
+    }
+    return out;
+}
+
+bool getBooleanField(const String8& path) {
     std::string buf;
-    bool value = false;
 
-    if (readFromFile(path, &buf) > 0)
-        if (buf[0] != '0')
-            value = true;
-
-    return value;
+    return readFromFile(path, &buf).has_value() && !buf.starts_with('0');
 }
 
 template <typename T = int>
-static T getIntField(const String8& path) {
+static base::Result<T, base::Errno, false> tryGetIntField(const String8& path) {
     std::string buf;
-    T value = 0;
+    auto res = readFromFile(path, &buf);
+    if (!res.has_value()) return res;
 
-    if (readFromFile(path, &buf) > 0)
-        android::base::ParseInt(buf, &value);
-
+    T value;
+    if (!android::base::ParseInt(buf, &value)) return base::ErrnoError();
     return value;
+}
+
+static base::Result<std::optional<std::string>, base::Errno, false> getPrintableStringField(
+        const String8& path) {
+    std::string buf;
+    auto res = readFromFile(path, &buf);
+    if (res.has_value()) {
+        std::string sanitized_buf;
+        for (const auto& c : buf) {
+            if (isprint(c)) {
+                sanitized_buf += c;
+            }
+        }
+        return std::optional(sanitized_buf);
+    }
+    if (res.error().code() == ENOENT) {
+        return std::nullopt;
+    }
+    return res.error();
 }
 
 String8 sanitizeSerialNumber(const std::string& serial) {
@@ -359,23 +413,16 @@ String8 sanitizeSerialNumber(const std::string& serial) {
     return sanitized;
 }
 
-static String8 readSerialNumber(const String8& path) {
-    std::string unsanitized;
-    if (readFromFile(path, &unsanitized) <= 0) return {};
-
-    return sanitizeSerialNumber(unsanitized);
-}
-
 static bool isScopedPowerSupply(const char* name) {
     constexpr char kScopeDevice[] = "Device";
 
     String8 path;
     path.appendFormat("%s/%s/scope", POWER_SUPPLY_SYSFS_PATH, name);
     std::string scope;
-    return (readFromFile(path, &scope) > 0 && scope == kScopeDevice);
+    return (readFromFile(path, &scope).has_value() && scope == kScopeDevice);
 }
 
-static BatteryHealthData *ensureBatteryHealthData(HealthInfo *info) {
+static BatteryHealthData* ensureBatteryHealthData(HealthInfo* info) {
     if (!info->batteryHealthData.has_value()) {
         return &info->batteryHealthData.emplace();
     }
@@ -391,143 +438,192 @@ void BatteryMonitor::updateValues(void) {
     else
         mHealthInfo->batteryPresent = mBatteryDevicePresent;
 
-    mHealthInfo->batteryLevel = mBatteryFixedCapacity
-                                        ? mBatteryFixedCapacity
-                                        : getIntField(mHealthdConfig->batteryCapacityPath);
-    mHealthInfo->batteryVoltageMillivolts = getIntField(mHealthdConfig->batteryVoltagePath) / 1000;
-
-    if (!mHealthdConfig->batteryCurrentNowPath.empty())
-        mHealthInfo->batteryCurrentMicroamps = getIntField(mHealthdConfig->batteryCurrentNowPath);
-
-    if (!mHealthdConfig->batteryFullChargePath.empty())
-        mHealthInfo->batteryFullChargeUah = getIntField(mHealthdConfig->batteryFullChargePath);
-
-    if (!mHealthdConfig->batteryCycleCountPath.empty())
-        mHealthInfo->batteryCycleCount = getIntField(mHealthdConfig->batteryCycleCountPath);
-
-    if (!mHealthdConfig->batteryChargeCounterPath.empty())
-        mHealthInfo->batteryChargeCounterUah =
-                getIntField(mHealthdConfig->batteryChargeCounterPath);
-
-    if (!mHealthdConfig->batteryCurrentAvgPath.empty())
-        mHealthInfo->batteryCurrentAverageMicroamps =
-                getIntField(mHealthdConfig->batteryCurrentAvgPath);
-
-    if (!mHealthdConfig->batteryChargeTimeToFullNowPath.empty())
-        mHealthInfo->batteryChargeTimeToFullNowSeconds =
-                getIntField(mHealthdConfig->batteryChargeTimeToFullNowPath);
-
-    if (!mHealthdConfig->batteryFullChargeDesignCapacityUahPath.empty())
-        mHealthInfo->batteryFullChargeDesignCapacityUah =
-                getIntField(mHealthdConfig->batteryFullChargeDesignCapacityUahPath);
-
-    if (!mHealthdConfig->batteryHealthStatusPath.empty())
-        mBatteryHealthStatus = getIntField(mHealthdConfig->batteryHealthStatusPath);
-
-    if (!mHealthdConfig->batteryStateOfHealthPath.empty())
-        ensureBatteryHealthData(mHealthInfo.get())->batteryStateOfHealth =
-                getIntField(mHealthdConfig->batteryStateOfHealthPath);
-
-    if (!mHealthdConfig->batteryManufacturingDatePath.empty())
-        ensureBatteryHealthData(mHealthInfo.get())->batteryManufacturingDateSeconds =
-                getIntField<int64_t>(mHealthdConfig->batteryManufacturingDatePath);
-
-    if (!mHealthdConfig->batteryFirstUsageDatePath.empty())
-        ensureBatteryHealthData(mHealthInfo.get())->batteryFirstUsageSeconds =
-                getIntField<int64_t>(mHealthdConfig->batteryFirstUsageDatePath);
-
-    if (!mHealthdConfig->batterySerialPath.empty()) {
-        ensureBatteryHealthData(mHealthInfo.get())->batterySerialNumber =
-                readSerialNumber(mHealthdConfig->batterySerialPath);
+    if (mBatteryFixedCapacity) {
+        mHealthInfo->batteryLevel = mBatteryFixedCapacity;
+    } else {
+        const auto v = tryGetIntField<int32_t>(mHealthdConfig->batteryCapacityPath);
+        const auto now = std::chrono::steady_clock::now();
+        if (v.has_value()) {
+            mLastGoodBatteryLevel = {now, v.value()};
+        } else if (!mHealthInfo->batteryPresent) {
+            // Battery is gone, so any previous value will be invalid but this
+            // isn't a noteworthy error.
+            mLastGoodBatteryLevel = std::nullopt;
+        } else {
+            // Error may be transient; retain the last-good value for a short time.
+            const auto expiration = mLastGoodBatteryLevel.has_value()
+                                            ? std::optional(mLastGoodBatteryLevel->first)
+                                            : std::nullopt;
+            if (expiration.has_value() && expiration.value() + kMaximumLevelStaleness < now) {
+                // Value became stale
+                mLastGoodBatteryLevel = std::nullopt;
+            }
+            KLOG_WARNING(LOG_TAG, "Failed to read battery level (%s): last-known state was %d",
+                         strerror(v.error().code()),
+                         mLastGoodBatteryLevel.has_value() ? mLastGoodBatteryLevel->second : 0);
+        }
+        mHealthInfo->batteryLevel =
+                mLastGoodBatteryLevel.has_value() ? mLastGoodBatteryLevel->second : 0;
     }
 
+    mHealthInfo->batteryVoltageMillivolts =
+            tryGetIntField(mHealthdConfig->batteryVoltagePath).value_or(0) / 1000;
+
+    mHealthInfo->batteryCurrentMicroamps =
+            tryGetIntField(mHealthdConfig->batteryCurrentNowPath).value_or(0);
+
+    mHealthInfo->batteryFullChargeUah = getFullChargeUah();
+
+    mHealthInfo->batteryCycleCount =
+            tryGetIntField(mHealthdConfig->batteryCycleCountPath).value_or(0);
+
+    mHealthInfo->batteryChargeCounterUah =
+            tryGetIntField(mHealthdConfig->batteryChargeCounterPath).value_or(0);
+
+    mHealthInfo->batteryCurrentAverageMicroamps =
+            tryGetIntField(mHealthdConfig->batteryCurrentAvgPath).value_or(0);
+
+    auto chargeTime = tryGetIntField<int64_t>(mHealthdConfig->batteryChargeTimeToFullNowPath);
+    if (!chargeTime.has_value() && chargeTime.error().code() == EINVAL) {
+        // Got a non-numeric value
+        mHealthInfo->batteryChargeTimeToFullNowSeconds = 0;
+    } else {
+        mHealthInfo->batteryChargeTimeToFullNowSeconds = chargeTime.value_or(
+                HealthInfo::BATTERY_CHARGE_TIME_TO_FULL_NOW_SECONDS_UNSUPPORTED);
+    }
+
+    mHealthInfo->batteryFullChargeDesignCapacityUah = getFullChargeDesignCapacityUah();
+
+    mBatteryHealthStatus = tryGetIntField(mHealthdConfig->batteryHealthStatusPath).value_or(0);
+
+    if (auto res = tryGetIntField(mHealthdConfig->batteryStateOfHealthPath);
+        res.has_value() || res.error().code() != ENOENT)
+        ensureBatteryHealthData(mHealthInfo.get())->batteryStateOfHealth = res.value_or(0);
+
+    if (auto res = tryGetIntField<int64_t>(mHealthdConfig->batteryManufacturingDatePath);
+        res.has_value() || res.error().code() != ENOENT)
+        ensureBatteryHealthData(mHealthInfo.get())->batteryManufacturingDateSeconds =
+                res.value_or(0);
+
+    if (auto res = tryGetIntField<int64_t>(mHealthdConfig->batteryFirstUsageDatePath);
+        res.has_value() || res.error().code() != ENOENT)
+        ensureBatteryHealthData(mHealthInfo.get())->batteryFirstUsageSeconds = res.value_or(0);
+
+    getSerialNumber(&ensureBatteryHealthData(mHealthInfo.get())->batterySerialNumber);
+
     mHealthInfo->batteryTemperatureTenthsCelsius =
-            mBatteryFixedTemperature ? mBatteryFixedTemperature
-                                     : getIntField(mHealthdConfig->batteryTemperaturePath);
+            mBatteryFixedTemperature
+                    ? mBatteryFixedTemperature
+                    : tryGetIntField(mHealthdConfig->batteryTemperaturePath).value_or(0);
 
     std::string buf;
 
-    if (readFromFile(mHealthdConfig->batteryCapacityLevelPath, &buf) > 0)
+    if (readFromFile(mHealthdConfig->batteryCapacityLevelPath, &buf).has_value() && !buf.empty())
         mHealthInfo->batteryCapacityLevel = getBatteryCapacityLevel(buf.c_str());
 
-    if (readFromFile(mHealthdConfig->batteryStatusPath, &buf) > 0)
+    if (readFromFile(mHealthdConfig->batteryStatusPath, &buf).has_value() && !buf.empty())
         mHealthInfo->batteryStatus = getBatteryStatus(buf.c_str());
 
     // Backward compatible with android.hardware.health V1
     if (mBatteryHealthStatus < BatteryMonitor::BH_MARGINAL) {
-        if (readFromFile(mHealthdConfig->batteryHealthPath, &buf) > 0)
+        if (readFromFile(mHealthdConfig->batteryHealthPath, &buf).has_value() && !buf.empty())
             mHealthInfo->batteryHealth = getBatteryHealth(buf.c_str());
     } else {
         mHealthInfo->batteryHealth = getBatteryHealthStatus(mBatteryHealthStatus);
     }
 
-    if (readFromFile(mHealthdConfig->batteryTechnologyPath, &buf) > 0)
+    if (readFromFile(mHealthdConfig->batteryTechnologyPath, &buf).has_value() && !buf.empty())
         mHealthInfo->batteryTechnology = buf;
 
-    if (readFromFile(mHealthdConfig->chargingPolicyPath, &buf) > 0)
+    if (readFromFile(mHealthdConfig->chargingPolicyPath, &buf).has_value() && !buf.empty())
         mHealthInfo->chargingPolicy = getBatteryChargingPolicy(buf.c_str());
 
-    if (readFromFile(mHealthdConfig->chargingStatePath, &buf) > 0)
+    if (readFromFile(mHealthdConfig->chargingStatePath, &buf).has_value() && !buf.empty())
         mHealthInfo->chargingState = getBatteryChargingState(buf.c_str());
+
+    if (auto res = getManufacturer(); res.has_value() && res->has_value()) {
+        ensureBatteryHealthData(mHealthInfo.get())->batteryManufacturer = **res;
+    }
+
+    if (auto res = getModelName(); res.has_value() && res->has_value()) {
+        ensureBatteryHealthData(mHealthInfo.get())->batteryModelName = **res;
+    }
+
+    // Return 0 if voltage_min_design does not exist
+    if (auto res = getVoltageMinDesign(); res.has_value()) {
+        ensureBatteryHealthData(mHealthInfo.get())->batteryVoltageMinDesignUv = *res;
+    }
 
     double MaxPower = 0;
 
-    for (size_t i = 0; i < mChargerNames.size(); i++) {
+    for (const auto& chargerName : mChargerNames) {
         String8 path;
-        path.appendFormat("%s/%s/online", POWER_SUPPLY_SYSFS_PATH, mChargerNames[i].c_str());
-        if (getIntField(path)) {
-            path.clear();
-            path.appendFormat("%s/%s/type", POWER_SUPPLY_SYSFS_PATH, mChargerNames[i].c_str());
-            switch(readPowerSupplyType(path)) {
-            case ANDROID_POWER_SUPPLY_TYPE_AC:
-                mHealthInfo->chargerAcOnline = true;
-                break;
-            case ANDROID_POWER_SUPPLY_TYPE_USB:
-                mHealthInfo->chargerUsbOnline = true;
-                break;
-            case ANDROID_POWER_SUPPLY_TYPE_WIRELESS:
-                mHealthInfo->chargerWirelessOnline = true;
-                break;
-            case ANDROID_POWER_SUPPLY_TYPE_DOCK:
-                mHealthInfo->chargerDockOnline = true;
-                break;
-            default:
-                path.clear();
-                path.appendFormat("%s/%s/is_dock", POWER_SUPPLY_SYSFS_PATH,
-                                  mChargerNames[i].c_str());
-                if (access(path.c_str(), R_OK) == 0)
+        path.appendFormat("%s/%s/online", POWER_SUPPLY_SYSFS_PATH, chargerName.c_str());
+        if (tryGetIntField(path).value_or(0)) {
+            switch (readPowerSupplyType(path, chargerName.c_str())) {
+                case ANDROID_POWER_SUPPLY_TYPE_AC:
+                    mHealthInfo->chargerAcOnline = true;
+                    break;
+                case ANDROID_POWER_SUPPLY_TYPE_USB:
+                    mHealthInfo->chargerUsbOnline = true;
+                    break;
+                case ANDROID_POWER_SUPPLY_TYPE_WIRELESS:
+                    mHealthInfo->chargerWirelessOnline = true;
+                    break;
+                case ANDROID_POWER_SUPPLY_TYPE_DOCK:
                     mHealthInfo->chargerDockOnline = true;
-                else
-                    KLOG_WARNING(LOG_TAG, "%s: Unknown power supply type\n",
-                                 mChargerNames[i].c_str());
+                    break;
+                default:
+                    KLOG_WARNING(LOG_TAG, "%s: Unknown power supply type\n", chargerName.c_str());
             }
             path.clear();
-            path.appendFormat("%s/%s/current_max", POWER_SUPPLY_SYSFS_PATH,
-                              mChargerNames[i].c_str());
-            int ChargingCurrent = (access(path.c_str(), R_OK) == 0) ? getIntField(path) : 0;
+            path.appendFormat("%s/%s/current_max", POWER_SUPPLY_SYSFS_PATH, chargerName.c_str());
+            int ChargingCurrent = tryGetIntField(path).value_or(0);
 
             int ChargingVoltage;
             path.clear();
-            path.appendFormat("%s/%s/voltage_max", POWER_SUPPLY_SYSFS_PATH,
-                              mChargerNames[i].c_str());
-            if (access(path.c_str(), R_OK) == 0) {
-                ChargingVoltage = getIntField(path);
+            path.appendFormat("%s/%s/voltage_max", POWER_SUPPLY_SYSFS_PATH, chargerName.c_str());
+            if (auto vmax = tryGetIntField(path);
+                vmax.has_value() || vmax.error().code() != ENOENT) {
+                ChargingVoltage = vmax.value_or(0);
             } else {
                 path.clear();
                 path.appendFormat("%s/%s/voltage_max_design", POWER_SUPPLY_SYSFS_PATH,
-                                  mChargerNames[i].c_str());
-                ChargingVoltage = (access(path.c_str(), R_OK) == 0) ? getIntField(path)
-                                                                    : DEFAULT_VBUS_VOLTAGE;
+                                  chargerName.c_str());
+                if (auto vmax = tryGetIntField(path);
+                    vmax.has_value() || vmax.error().code() != ENOENT)
+                    ChargingVoltage = vmax.value_or(0);
+                else
+                    ChargingVoltage = DEFAULT_VBUS_VOLTAGE;
             }
 
-            double power = ((double)ChargingCurrent / MILLION) *
-                           ((double)ChargingVoltage / MILLION);
+            double power =
+                    ((double)ChargingCurrent / MILLION) * ((double)ChargingVoltage / MILLION);
             if (MaxPower < power) {
                 mHealthInfo->maxChargingCurrentMicroamps = ChargingCurrent;
                 mHealthInfo->maxChargingVoltageMicrovolts = ChargingVoltage;
                 MaxPower = power;
             }
         }
+    }
+}
+
+static void doLogTemperature(const HealthInfo& props, const char* devPath) {
+    char tempstate[12] = {0};
+    FILE *fp;
+    int ret;
+    int temp = abs(props.batteryTemperatureTenthsCelsius / 10);
+
+    snprintf(tempstate, sizeof(tempstate), "0x%x 0x%x", CDD_SYSTEM_DEVICE_TEMP,
+            props.batteryTemperatureTenthsCelsius < 0 ? (temp | 0xF00) : temp);
+    fp = fopen(devPath, "w");
+    if (fp != NULL) {
+        ret = fputs(tempstate, fp);
+        if (ret)
+            KLOG_ERROR(LOG_TAG, "record battery temp failed: %d\n", ret);
+        fclose(fp);
+    } else {
+            KLOG_ERROR(LOG_TAG, "Error, failed to open file: %s\n", devPath);
     }
 }
 
@@ -541,7 +637,8 @@ static void doLogValues(const HealthInfo& props, const struct healthd_config& he
                  abs(props.batteryTemperatureTenthsCelsius / 10),
                  abs(props.batteryTemperatureTenthsCelsius % 10), props.batteryHealth,
                  props.batteryStatus);
-
+        if(!healthd_config.devstatusPath.empty())
+            doLogTemperature(props, healthd_config.devstatusPath.c_str());
         len = strlen(dmesgline);
         if (!healthd_config.batteryCurrentNowPath.empty()) {
             len += snprintf(dmesgline + len, sizeof(dmesgline) - len, " c=%d",
@@ -587,11 +684,10 @@ bool BatteryMonitor::isChargerOnline() {
 
 int BatteryMonitor::getChargeStatus() {
     BatteryStatus result = BatteryStatus::UNKNOWN;
-    if (!mHealthdConfig->batteryStatusPath.empty()) {
-        std::string buf;
-        if (readFromFile(mHealthdConfig->batteryStatusPath, &buf) > 0)
-            result = getBatteryStatus(buf.c_str());
-    }
+    std::string buf;
+    if (readFromFile(mHealthdConfig->batteryStatusPath, &buf).has_value())
+        result = getBatteryStatus(buf.c_str());
+
     return static_cast<int>(result);
 }
 
@@ -611,135 +707,135 @@ status_t BatteryMonitor::setChargingPolicy(int value) {
 }
 
 int BatteryMonitor::getChargingPolicy() {
+    std::string buf;
+
     BatteryChargingPolicy result = BatteryChargingPolicy::DEFAULT;
-    if (!mHealthdConfig->chargingPolicyPath.empty()) {
-        std::string buf;
-        if (readFromFile(mHealthdConfig->chargingPolicyPath, &buf) > 0)
-            result = getBatteryChargingPolicy(buf.c_str());
-    }
+    if (readFromFile(mHealthdConfig->chargingPolicyPath, &buf).has_value())
+        result = getBatteryChargingPolicy(buf.c_str());
+
     return static_cast<int>(result);
 }
 
 int BatteryMonitor::getBatteryHealthData(int id) {
-    if (id == BATTERY_PROP_MANUFACTURING_DATE) {
-        if (!mHealthdConfig->batteryManufacturingDatePath.empty())
-            return getIntField(mHealthdConfig->batteryManufacturingDatePath);
+    switch (id) {
+        case BATTERY_PROP_MANUFACTURING_DATE:
+            return tryGetIntField(mHealthdConfig->batteryManufacturingDatePath).value_or(0);
+        case BATTERY_PROP_FIRST_USAGE_DATE:
+            return tryGetIntField(mHealthdConfig->batteryFirstUsageDatePath).value_or(0);
+        case BATTERY_PROP_STATE_OF_HEALTH:
+            return tryGetIntField(mHealthdConfig->batteryStateOfHealthPath).value_or(0);
+        case BATTERY_PROP_PART_STATUS:
+            return static_cast<int>(BatteryPartStatus::UNSUPPORTED);
+        default:
+            return 0;
     }
-    if (id == BATTERY_PROP_FIRST_USAGE_DATE) {
-        if (!mHealthdConfig->batteryFirstUsageDatePath.empty())
-            return getIntField(mHealthdConfig->batteryFirstUsageDatePath);
-    }
-    if (id == BATTERY_PROP_STATE_OF_HEALTH) {
-        if (!mHealthdConfig->batteryStateOfHealthPath.empty())
-            return getIntField(mHealthdConfig->batteryStateOfHealthPath);
-    }
-    if (id == BATTERY_PROP_PART_STATUS) {
-        return static_cast<int>(BatteryPartStatus::UNSUPPORTED);
-    }
-    return 0;
 }
 
-status_t BatteryMonitor::getProperty(int id, struct BatteryProperty *val) {
+status_t BatteryMonitor::getProperty(int id, struct BatteryProperty* val) {
     status_t ret = BAD_VALUE;
     std::string buf;
 
     val->valueInt64 = LONG_MIN;
 
-    switch(id) {
-    case BATTERY_PROP_CHARGE_COUNTER:
-        if (!mHealthdConfig->batteryChargeCounterPath.empty()) {
-            val->valueInt64 =
-                getIntField(mHealthdConfig->batteryChargeCounterPath);
+    auto readIntProp = [&](const String8& path) {
+        auto res = tryGetIntField(path);
+        if (res.has_value()) {
+            val->valueInt64 = res.value_or(0);
             ret = OK;
         } else {
+            // If tryGetIntField failed for any reason (e.g., unsupported property, read error),
+            // return NAME_NOT_FOUND.
             ret = NAME_NOT_FOUND;
         }
-        break;
+    };
 
-    case BATTERY_PROP_CURRENT_NOW:
-        if (!mHealthdConfig->batteryCurrentNowPath.empty()) {
-            val->valueInt64 =
-                getIntField(mHealthdConfig->batteryCurrentNowPath);
+    switch (id) {
+        case BATTERY_PROP_CHARGE_COUNTER:
+            readIntProp(mHealthdConfig->batteryChargeCounterPath);
+            break;
+
+        case BATTERY_PROP_CURRENT_NOW:
+            readIntProp(mHealthdConfig->batteryCurrentNowPath);
+            break;
+
+        case BATTERY_PROP_CURRENT_AVG:
+            readIntProp(mHealthdConfig->batteryCurrentAvgPath);
+            break;
+
+        case BATTERY_PROP_CAPACITY:
+            readIntProp(mHealthdConfig->batteryCapacityPath);
+            break;
+
+        case BATTERY_PROP_ENERGY_COUNTER:
+            if (mHealthdConfig->energyCounter) {
+                ret = mHealthdConfig->energyCounter(&val->valueInt64);
+            } else {
+                ret = NAME_NOT_FOUND;
+            }
+            break;
+
+        case BATTERY_PROP_BATTERY_STATUS:
+            val->valueInt64 = getChargeStatus();
             ret = OK;
-        } else {
-            ret = NAME_NOT_FOUND;
-        }
-        break;
+            break;
 
-    case BATTERY_PROP_CURRENT_AVG:
-        if (!mHealthdConfig->batteryCurrentAvgPath.empty()) {
-            val->valueInt64 =
-                getIntField(mHealthdConfig->batteryCurrentAvgPath);
+        case BATTERY_PROP_CHARGING_POLICY:
+            val->valueInt64 = getChargingPolicy();
             ret = OK;
-        } else {
-            ret = NAME_NOT_FOUND;
-        }
-        break;
+            break;
 
-    case BATTERY_PROP_CAPACITY:
-        if (!mHealthdConfig->batteryCapacityPath.empty()) {
-            val->valueInt64 =
-                getIntField(mHealthdConfig->batteryCapacityPath);
+        case BATTERY_PROP_MANUFACTURING_DATE:
+        case BATTERY_PROP_FIRST_USAGE_DATE:
+        case BATTERY_PROP_STATE_OF_HEALTH:
+        case BATTERY_PROP_PART_STATUS:
+            val->valueInt64 = getBatteryHealthData(id);
             ret = OK;
-        } else {
-            ret = NAME_NOT_FOUND;
-        }
-        break;
+            break;
 
-    case BATTERY_PROP_ENERGY_COUNTER:
-        if (mHealthdConfig->energyCounter) {
-            ret = mHealthdConfig->energyCounter(&val->valueInt64);
-        } else {
-            ret = NAME_NOT_FOUND;
-        }
-        break;
-
-    case BATTERY_PROP_BATTERY_STATUS:
-        val->valueInt64 = getChargeStatus();
-        ret = OK;
-        break;
-
-    case BATTERY_PROP_CHARGING_POLICY:
-        val->valueInt64 = getChargingPolicy();
-        ret = OK;
-        break;
-
-    case BATTERY_PROP_MANUFACTURING_DATE:
-        val->valueInt64 = getBatteryHealthData(BATTERY_PROP_MANUFACTURING_DATE);
-        ret = OK;
-        break;
-
-    case BATTERY_PROP_FIRST_USAGE_DATE:
-        val->valueInt64 = getBatteryHealthData(BATTERY_PROP_FIRST_USAGE_DATE);
-        ret = OK;
-        break;
-
-    case BATTERY_PROP_STATE_OF_HEALTH:
-        val->valueInt64 = getBatteryHealthData(BATTERY_PROP_STATE_OF_HEALTH);
-        ret = OK;
-        break;
-
-    case BATTERY_PROP_PART_STATUS:
-        val->valueInt64 = getBatteryHealthData(BATTERY_PROP_PART_STATUS);
-        ret = OK;
-        break;
-
-    default:
-        break;
+        default:
+            break;
     }
 
     return ret;
 }
 
 status_t BatteryMonitor::getSerialNumber(std::optional<std::string>* out) {
-    if (!mHealthdConfig->batterySerialPath.empty()) {
-        *out = readSerialNumber(mHealthdConfig->batterySerialPath);
+    std::string unsanitized;
+    if (auto res = readFromFile(mHealthdConfig->batterySerialPath, &unsanitized); res.has_value()) {
+        *out = {sanitizeSerialNumber(unsanitized)};
     }
     return OK;
 }
 
+base::Result<std::optional<std::string>, base::Errno, false> BatteryMonitor::getManufacturer()
+        const {
+    return getPrintableStringField(mHealthdConfig->batteryManufacturerPath);
+}
+
+base::Result<std::optional<std::string>, base::Errno, false> BatteryMonitor::getModelName() const {
+    return getPrintableStringField(mHealthdConfig->batteryModelNamePath);
+}
+
+base::Result<int64_t, base::Errno, false> BatteryMonitor::getVoltageMinDesign() const {
+    auto res = tryGetIntField<int64_t>(mHealthdConfig->batteryVoltageMinDesignPath);
+    if (res.has_value()) {
+        return *res;
+    }
+    if (res.error().code() == ENOENT) {
+        return 0;
+    }
+    return res.error();
+}
+
+int BatteryMonitor::getFullChargeUah() const {
+    return tryGetIntField(mHealthdConfig->batteryFullChargePath).value_or(0);
+}
+
+int BatteryMonitor::getFullChargeDesignCapacityUah() const {
+    return tryGetIntField(mHealthdConfig->batteryFullChargeDesignCapacityUahPath).value_or(0);
+}
+
 void BatteryMonitor::dumpState(int fd) {
-    int v;
     char vs[128];
     const HealthInfo& props = *mHealthInfo;
 
@@ -751,8 +847,8 @@ void BatteryMonitor::dumpState(int fd) {
              props.chargerDockOnline, props.maxChargingCurrentMicroamps,
              props.maxChargingVoltageMicrovolts);
     write(fd, vs, strlen(vs));
-    snprintf(vs, sizeof(vs), "  status: %d health: %d present: %d\n",
-             props.batteryStatus, props.batteryHealth, props.batteryPresent);
+    snprintf(vs, sizeof(vs), "  status: %d health: %d present: %d\n", props.batteryStatus,
+             props.batteryHealth, props.batteryPresent);
     write(fd, vs, strlen(vs));
     snprintf(vs, sizeof(vs), "  level: %d voltage: %d temp: %d\n", props.batteryLevel,
              props.batteryVoltageMillivolts, props.batteryTemperatureTenthsCelsius);
@@ -776,30 +872,209 @@ void BatteryMonitor::dumpState(int fd) {
     snprintf(vs, sizeof(vs), "Real-time Values:\n");
     write(fd, vs, strlen(vs));
 
-    if (!mHealthdConfig->batteryCurrentNowPath.empty()) {
-        v = getIntField(mHealthdConfig->batteryCurrentNowPath);
-        snprintf(vs, sizeof(vs), "  current now: %d\n", v);
+    if (auto v = tryGetIntField(mHealthdConfig->batteryCurrentNowPath); v.has_value()) {
+        snprintf(vs, sizeof(vs), "  current now: %d\n", *v);
         write(fd, vs, strlen(vs));
     }
 
-    if (!mHealthdConfig->batteryCurrentAvgPath.empty()) {
-        v = getIntField(mHealthdConfig->batteryCurrentAvgPath);
-        snprintf(vs, sizeof(vs), "  current avg: %d\n", v);
+    if (auto v = tryGetIntField(mHealthdConfig->batteryCurrentAvgPath); v.has_value()) {
+        snprintf(vs, sizeof(vs), "  current avg: %d\n", *v);
         write(fd, vs, strlen(vs));
     }
 
-    if (!mHealthdConfig->batteryChargeCounterPath.empty()) {
-        v = getIntField(mHealthdConfig->batteryChargeCounterPath);
-        snprintf(vs, sizeof(vs), "  charge counter: %d\n", v);
+    if (auto v = tryGetIntField(mHealthdConfig->batteryChargeCounterPath); v.has_value()) {
+        snprintf(vs, sizeof(vs), "  charge counter: %d\n", *v);
         write(fd, vs, strlen(vs));
     }
 }
 
-void BatteryMonitor::init(struct healthd_config *hc) {
+void BatteryMonitor::initWithBatteryDevice(const char* const name) {
+    // Some devices expose the battery status of sub-component like
+    // stylus. Such a device-scoped battery info needs to be skipped
+    // in BatteryMonitor, which is intended to report the status of
+    // the battery supplying the power to the whole system.
+    if (isScopedPowerSupply(name)) {
+        return;
+    }
+    mBatteryDevicePresent = true;
+
+    String8 path;
+    if (mHealthdConfig->batteryStatusPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/status", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryStatusPath = path;
+    }
+
+    if (mHealthdConfig->batteryHealthPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/health", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryHealthPath = path;
+    }
+
+    if (mHealthdConfig->batteryPresentPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/present", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryPresentPath = path;
+    }
+
+    if (mHealthdConfig->batteryCapacityPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/capacity", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryCapacityPath = path;
+    }
+
+    if (mHealthdConfig->batteryVoltagePath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/voltage_now", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) {
+            mHealthdConfig->batteryVoltagePath = path;
+        }
+    }
+
+    if (mHealthdConfig->batteryFullChargePath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/charge_full", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryFullChargePath = path;
+    }
+
+    if (mHealthdConfig->batteryCurrentNowPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/current_now", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryCurrentNowPath = path;
+    }
+
+    if (mHealthdConfig->batteryCycleCountPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/cycle_count", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryCycleCountPath = path;
+    }
+
+    if (mHealthdConfig->batteryCapacityLevelPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/capacity_level", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) {
+            mHealthdConfig->batteryCapacityLevelPath = path;
+        }
+    }
+
+    if (mHealthdConfig->batteryChargeTimeToFullNowPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/time_to_full_now", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryChargeTimeToFullNowPath = path;
+    }
+
+    if (mHealthdConfig->batteryFullChargeDesignCapacityUahPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/charge_full_design", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0)
+            mHealthdConfig->batteryFullChargeDesignCapacityUahPath = path;
+    }
+
+    if (mHealthdConfig->batteryCurrentAvgPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/current_avg", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryCurrentAvgPath = path;
+    }
+
+    if (mHealthdConfig->batteryChargeCounterPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/charge_counter", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryChargeCounterPath = path;
+    }
+
+    if (mHealthdConfig->batteryTemperaturePath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/temp", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) {
+            mHealthdConfig->batteryTemperaturePath = path;
+        }
+    }
+
+    if (mHealthdConfig->batteryTechnologyPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/technology", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryTechnologyPath = path;
+    }
+
+    if (mHealthdConfig->batteryStateOfHealthPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/state_of_health", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) {
+            mHealthdConfig->batteryStateOfHealthPath = path;
+        } else {
+            path.clear();
+            path.appendFormat("%s/%s/health_index", POWER_SUPPLY_SYSFS_PATH, name);
+            if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryStateOfHealthPath = path;
+        }
+    }
+
+    if (mHealthdConfig->batteryHealthStatusPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/health_status", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) {
+            mHealthdConfig->batteryHealthStatusPath = path;
+        }
+    }
+
+    if (mHealthdConfig->batteryManufacturingDatePath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/manufacturing_date", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryManufacturingDatePath = path;
+    }
+
+    if (mHealthdConfig->batteryFirstUsageDatePath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/first_usage_date", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) {
+            mHealthdConfig->batteryFirstUsageDatePath = path;
+        }
+    }
+
+    if (mHealthdConfig->chargingStatePath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/charging_state", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->chargingStatePath = path;
+    }
+
+    if (mHealthdConfig->chargingPolicyPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/charging_policy", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->chargingPolicyPath = path;
+    }
+
+    if (mHealthdConfig->batterySerialPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/serial_number", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batterySerialPath = path;
+    }
+
+    if (mHealthdConfig->batteryManufacturerPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/manufacturer", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) {
+            mHealthdConfig->batteryManufacturerPath = path;
+        }
+    }
+
+    if (mHealthdConfig->batteryModelNamePath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/model_name", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryModelNamePath = path;
+    }
+
+    if (mHealthdConfig->batteryVoltageMinDesignPath.empty()) {
+        path.clear();
+        path.appendFormat("%s/%s/voltage_min_design", POWER_SUPPLY_SYSFS_PATH, name);
+        if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryVoltageMinDesignPath = path;
+    }
+}
+
+void BatteryMonitor::init(struct healthd_config* hc) {
     String8 path;
     char pval[PROPERTY_VALUE_MAX];
 
     mHealthdConfig = hc;
+    mHealthdConfig->devstatusPath = mDevPath;
     std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(POWER_SUPPLY_SYSFS_PATH), closedir);
     if (dir == NULL) {
         KLOG_ERROR(LOG_TAG, "Could not open %s\n", POWER_SUPPLY_SYSFS_PATH);
@@ -809,219 +1084,17 @@ void BatteryMonitor::init(struct healthd_config *hc) {
         while ((entry = readdir(dir.get()))) {
             const char* name = entry->d_name;
 
-            if (!strcmp(name, ".") || !strcmp(name, ".."))
-                continue;
+            if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
 
-            std::vector<String8>::iterator itIgnoreName =
-                    find(hc->ignorePowerSupplyNames.begin(), hc->ignorePowerSupplyNames.end(),
-                         String8(name));
-            if (itIgnoreName != hc->ignorePowerSupplyNames.end())
-                continue;
+            const PowerSupplyType ty = readPowerSupplyType(path, name);
 
-            // Look for "type" file in each subdirectory
-            path.clear();
-            path.appendFormat("%s/%s/type", POWER_SUPPLY_SYSFS_PATH, name);
-            switch(readPowerSupplyType(path)) {
-            case ANDROID_POWER_SUPPLY_TYPE_AC:
-            case ANDROID_POWER_SUPPLY_TYPE_USB:
-            case ANDROID_POWER_SUPPLY_TYPE_WIRELESS:
-            case ANDROID_POWER_SUPPLY_TYPE_DOCK:
-                path.clear();
-                path.appendFormat("%s/%s/online", POWER_SUPPLY_SYSFS_PATH, name);
-                if (access(path.c_str(), R_OK) == 0) mChargerNames.add(String8(name));
-                break;
+            // Handle device if it's a charger, otherwise do nothing.
+            updateChargerPresence(name, ty);
 
-            case ANDROID_POWER_SUPPLY_TYPE_BATTERY:
-                // Some devices expose the battery status of sub-component like
-                // stylus. Such a device-scoped battery info needs to be skipped
-                // in BatteryMonitor, which is intended to report the status of
-                // the battery supplying the power to the whole system.
-                if (isScopedPowerSupply(name)) continue;
-                mBatteryDevicePresent = true;
-
-                if (mHealthdConfig->batteryStatusPath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/status", POWER_SUPPLY_SYSFS_PATH,
-                                      name);
-                    if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryStatusPath = path;
-                }
-
-                if (mHealthdConfig->batteryHealthPath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/health", POWER_SUPPLY_SYSFS_PATH,
-                                      name);
-                    if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryHealthPath = path;
-                }
-
-                if (mHealthdConfig->batteryPresentPath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/present", POWER_SUPPLY_SYSFS_PATH,
-                                      name);
-                    if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryPresentPath = path;
-                }
-
-                if (mHealthdConfig->batteryCapacityPath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/capacity", POWER_SUPPLY_SYSFS_PATH,
-                                      name);
-                    if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batteryCapacityPath = path;
-                }
-
-                if (mHealthdConfig->batteryVoltagePath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/voltage_now",
-                                      POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0) {
-                        mHealthdConfig->batteryVoltagePath = path;
-                    }
-                }
-
-                if (mHealthdConfig->batteryFullChargePath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/charge_full",
-                                      POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0)
-                        mHealthdConfig->batteryFullChargePath = path;
-                }
-
-                if (mHealthdConfig->batteryCurrentNowPath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/current_now",
-                                      POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0)
-                        mHealthdConfig->batteryCurrentNowPath = path;
-                }
-
-                if (mHealthdConfig->batteryCycleCountPath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/cycle_count",
-                                      POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0)
-                        mHealthdConfig->batteryCycleCountPath = path;
-                }
-
-                if (mHealthdConfig->batteryCapacityLevelPath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/capacity_level", POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0) {
-                        mHealthdConfig->batteryCapacityLevelPath = path;
-                    }
-                }
-
-                if (mHealthdConfig->batteryChargeTimeToFullNowPath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/time_to_full_now", POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0)
-                        mHealthdConfig->batteryChargeTimeToFullNowPath = path;
-                }
-
-                if (mHealthdConfig->batteryFullChargeDesignCapacityUahPath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/charge_full_design", POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0)
-                        mHealthdConfig->batteryFullChargeDesignCapacityUahPath = path;
-                }
-
-                if (mHealthdConfig->batteryCurrentAvgPath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/current_avg",
-                                      POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0)
-                        mHealthdConfig->batteryCurrentAvgPath = path;
-                }
-
-                if (mHealthdConfig->batteryChargeCounterPath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/charge_counter",
-                                      POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0)
-                        mHealthdConfig->batteryChargeCounterPath = path;
-                }
-
-                if (mHealthdConfig->batteryTemperaturePath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/temp", POWER_SUPPLY_SYSFS_PATH,
-                                      name);
-                    if (access(path.c_str(), R_OK) == 0) {
-                        mHealthdConfig->batteryTemperaturePath = path;
-                    }
-                }
-
-                if (mHealthdConfig->batteryTechnologyPath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/technology",
-                                      POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0)
-                        mHealthdConfig->batteryTechnologyPath = path;
-                }
-
-                if (mHealthdConfig->batteryStateOfHealthPath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/state_of_health", POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0) {
-                        mHealthdConfig->batteryStateOfHealthPath = path;
-                    } else {
-                        path.clear();
-                        path.appendFormat("%s/%s/health_index", POWER_SUPPLY_SYSFS_PATH, name);
-                        if (access(path.c_str(), R_OK) == 0)
-                            mHealthdConfig->batteryStateOfHealthPath = path;
-                    }
-                }
-
-                if (mHealthdConfig->batteryHealthStatusPath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/health_status", POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0) {
-                        mHealthdConfig->batteryHealthStatusPath = path;
-                    }
-                }
-
-                if (mHealthdConfig->batteryManufacturingDatePath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/manufacturing_date", POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0)
-                        mHealthdConfig->batteryManufacturingDatePath = path;
-                }
-
-                if (mHealthdConfig->batteryFirstUsageDatePath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/first_usage_date", POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0) {
-                        mHealthdConfig->batteryFirstUsageDatePath = path;
-                    }
-                }
-
-                if (mHealthdConfig->chargingStatePath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/charging_state", POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0) mHealthdConfig->chargingStatePath = path;
-                }
-
-                if (mHealthdConfig->chargingPolicyPath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/charging_policy", POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0) mHealthdConfig->chargingPolicyPath = path;
-                }
-
-                if (mHealthdConfig->batterySerialPath.empty()) {
-                    path.clear();
-                    path.appendFormat("%s/%s/serial_number", POWER_SUPPLY_SYSFS_PATH, name);
-                    if (access(path.c_str(), R_OK) == 0) mHealthdConfig->batterySerialPath = path;
-                }
-
-                break;
-
-            case ANDROID_POWER_SUPPLY_TYPE_UNKNOWN:
-                break;
-            }
-
-            // Look for "is_dock" file
-            path.clear();
-            path.appendFormat("%s/%s/is_dock", POWER_SUPPLY_SYSFS_PATH, name);
-            if (access(path.c_str(), R_OK) == 0) {
-                path.clear();
-                path.appendFormat("%s/%s/online", POWER_SUPPLY_SYSFS_PATH, name);
-                if (access(path.c_str(), R_OK) == 0) mChargerNames.add(String8(name));
+            // If it's a battery, get whatever battery information is available
+            // from it.
+            if (ty == ANDROID_POWER_SUPPLY_TYPE_BATTERY) {
+                initWithBatteryDevice(name);
             }
         }
     }
@@ -1073,13 +1146,63 @@ void BatteryMonitor::init(struct healthd_config *hc) {
             KLOG_WARNING(LOG_TAG, "chargingPolicyPath not found\n");
         if (mHealthdConfig->batterySerialPath.empty())
             KLOG_WARNING(LOG_TAG, "batterySerialPath not found\n");
+        if (mHealthdConfig->batteryManufacturerPath.empty())
+            KLOG_WARNING(LOG_TAG, "batteryManufacturerPath not found\n");
+        if (mHealthdConfig->batteryModelNamePath.empty())
+            KLOG_WARNING(LOG_TAG, "batteryModelNamePath not found\n");
+        if (mHealthdConfig->batteryVoltageMinDesignPath.empty())
+            KLOG_WARNING(LOG_TAG, "batteryVoltageMinDesignPath not found\n");
     }
 
-    if (property_get("ro.boot.fake_battery", pval, NULL) > 0
-                                               && strtol(pval, NULL, 10) != 0) {
+    if (property_get("ro.boot.fake_battery", pval, NULL) > 0 && strtol(pval, NULL, 10) != 0) {
         mBatteryFixedCapacity = FAKE_BATTERY_CAPACITY;
         mBatteryFixedTemperature = FAKE_BATTERY_TEMPERATURE;
     }
 }
 
-}; // namespace android
+void BatteryMonitor::updateChargerPresence(const char* const name,
+                                           std::optional<PowerSupplyType> providedType) {
+    const auto itIgnoreName = find(mHealthdConfig->ignorePowerSupplyNames.cbegin(),
+                                   mHealthdConfig->ignorePowerSupplyNames.cend(), String8(name));
+    if (itIgnoreName != mHealthdConfig->ignorePowerSupplyNames.cend()) return;
+
+    String8 path;
+
+    PowerSupplyType ty = ANDROID_POWER_SUPPLY_TYPE_UNKNOWN;
+    if (providedType.has_value()) {
+        ty = *providedType;
+    } else {
+        ty = readPowerSupplyType(path, name);
+    }
+
+    switch (ty) {
+        case ANDROID_POWER_SUPPLY_TYPE_BATTERY:
+            // Batteries are not chargers and should never appear to be, so
+            // can be ignored completely.
+            break;
+
+        case ANDROID_POWER_SUPPLY_TYPE_AC:
+        case ANDROID_POWER_SUPPLY_TYPE_USB:
+        case ANDROID_POWER_SUPPLY_TYPE_WIRELESS:
+        case ANDROID_POWER_SUPPLY_TYPE_DOCK:
+            path.clear();
+            path.appendFormat("%s/%s/online", POWER_SUPPLY_SYSFS_PATH, name);
+            if (access(path.c_str(), R_OK) == 0) {
+                const auto [_it, inserted] = mChargerNames.insert(name);
+                if (inserted) {
+                    KLOG_INFO(LOG_TAG, "Discovered new charger device %s", name);
+                }
+            }
+            break;
+
+        case ANDROID_POWER_SUPPLY_TYPE_UNKNOWN:
+            // TYPE_UNKNOWN means either an unrecognized type or the file doesn't exist.
+            // In either case, this is definitely not a valid charger if it previously was.
+            if (mChargerNames.erase(name) > 0) {
+                KLOG_INFO(LOG_TAG, "Charger device %s is gone", name);
+            }
+            break;
+    }
+}
+
+};  // namespace android

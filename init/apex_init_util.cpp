@@ -26,6 +26,7 @@
 #include <android-base/properties.h>
 #include <android-base/result.h>
 #include <android-base/strings.h>
+#include <libgsi/libgsi.h>
 
 #include "action_manager.h"
 #include "init.h"
@@ -132,7 +133,7 @@ static Result<void> ParseRcScripts(const std::vector<std::string>& files) {
     for (const auto& c : filtered) {
         auto result = parser.ParseConfigFile(c);
         // We should handle other config files even when there's an error.
-        if (!result.ok()) {
+        if (!result.has_value()) {
             errors.push_back(result.error().message());
         }
     }
@@ -160,6 +161,18 @@ Result<void> ParseRcScriptsFromAllApexes(bool is_default_mnt_ns) {
 }
 
 bool CanMountApexBeforeData() {
+    // Can't mount APEXes before /data without FIEMAP support
+    if (!base::GetBoolProperty(kApexdUseFiemapProp, true)) {
+        return false;
+    }
+
+    // Disable the feature for DSU/GSI device to avoid using /metadata/apex which is for
+    // the original Android.
+    // TODO(b/487508309)
+    if (gsi::IsGsiRunning()) {
+        return false;
+    }
+
     // For the first boot after factory reset: since there's no data apexes, init can decide by
     //     looking up "apexd.config.compressed_apex". If there's no compressed apexes, apexd should
     //     be able to mount apexes before data.

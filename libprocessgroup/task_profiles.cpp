@@ -17,8 +17,11 @@
 //#define LOG_NDEBUG 0
 #define LOG_TAG "libprocessgroup"
 
+#include <cgroup_map.h>
 #include <task_profiles.h>
 
+#include <cinttypes>
+#include <filesystem>
 #include <map>
 #include <string>
 
@@ -36,9 +39,8 @@
 #include <android-base/strings.h>
 #include <android-base/threads.h>
 
-#include <build_flags.h>
-
 #include <cutils/android_filesystem_config.h>
+#include <processgroup/processgroup.h>
 
 #include <json/reader.h>
 #include <json/value.h>
@@ -52,6 +54,7 @@ using android::base::WriteStringToFile;
 
 static constexpr const char* TASK_PROFILE_DB_FILE = "/etc/task_profiles.json";
 static constexpr const char* TASK_PROFILE_DB_VENDOR_FILE = "/vendor/etc/task_profiles.json";
+static constexpr const char* TASK_PROFILE_DB_SYSTEM_EXT_FILE = "/system_ext/etc/task_profiles.json";
 
 static constexpr const char* TEMPLATE_TASK_PROFILE_API_FILE =
         "/etc/task_profiles/task_profiles_%u.json";
@@ -141,8 +144,8 @@ static bool isSystemApp(uid_t uid) {
     return uid < AID_APP_START;
 }
 
-std::string ConvertUidToPath(const char* root_cgroup_path, uid_t uid, bool v2_path) {
-    if (android::libprocessgroup_flags::cgroup_v2_sys_app_isolation() && v2_path) {
+std::string BuildCgroupUidDirPath(const char* root_cgroup_path, uid_t uid, bool v2_path) {
+    if (v2_path) {
         if (isSystemApp(uid))
             return StringPrintf("%s/system/uid_%u", root_cgroup_path, uid);
         else
@@ -151,14 +154,62 @@ std::string ConvertUidToPath(const char* root_cgroup_path, uid_t uid, bool v2_pa
     return StringPrintf("%s/uid_%u", root_cgroup_path, uid);
 }
 
-std::string ConvertUidPidToPath(const char* root_cgroup_path, uid_t uid, pid_t pid, bool v2_path) {
-    const std::string uid_path = ConvertUidToPath(root_cgroup_path, uid, v2_path);
+std::string GetCgroupPath(const char* root_cgroup_path, uid_t uid, pid_t pid, bool v2_path) {
+    const std::filesystem::path uid_path = BuildCgroupUidDirPath(root_cgroup_path, uid, v2_path);
+    const std::filesystem::path constructed_cgroup_path =
+            StringPrintf("%s/pid_%d", uid_path.c_str(), pid);
+
+    std::error_code ec;
+    bool constructed_path_exists = std::filesystem::exists(constructed_cgroup_path, ec);
+
+    if (!ec && constructed_path_exists) {
+        return constructed_cgroup_path;
+    } else {
+        std::string controller_name;
+        if (v2_path) {
+            controller_name = CGROUPV2_HIERARCHY_NAME;
+        } else {
+            controller_name = "memory";
+        }
+
+        CgroupControllerWrapper controller =
+                CgroupMap::GetInstance().FindController(controller_name);
+
+        std::string proc_cgroup_path;
+
+        if (controller.IsUsable()) {
+            controller.GetTaskGroup(pid, &proc_cgroup_path);
+        } else {
+            LOG(ERROR) << "Unable to find usable controller for (uid, pid, v2_path): (" << uid
+                       << ", " << pid << ", " << v2_path << ")";
+        }
+
+        if (proc_cgroup_path.empty()) {
+            return constructed_cgroup_path;
+        }
+
+        return proc_cgroup_path;
+    }
+}
+
+std::string NewCgroupForCloneInto(const char* root_cgroup_path, uid_t uid, pid_t zygote_pid,
+                                  uint64_t start_seq) {
+    const std::string uid_path = BuildCgroupUidDirPath(root_cgroup_path, uid, true);
+    return JoinPathForCloneInto(uid_path.c_str(), zygote_pid, start_seq);
+}
+
+std::string NewCgroupForProcess(const char* root_cgroup_path, uid_t uid, pid_t pid, bool v2_path) {
+    const std::string uid_path = BuildCgroupUidDirPath(root_cgroup_path, uid, v2_path);
     return StringPrintf("%s/pid_%d", uid_path.c_str(), pid);
+}
+
+std::string JoinPathForCloneInto(const char* uid_path, pid_t zygote_pid, uint64_t start_seq) {
+    return StringPrintf("%s/%d-%" PRIu64 "x", uid_path, zygote_pid, start_seq);
 }
 
 bool ProfileAttribute::GetPathForProcess(uid_t uid, pid_t pid, std::string* path) const {
     if (controller()->version() == 2) {
-        const std::string cgroup_path = ConvertUidPidToPath(controller()->path(), uid, pid, true);
+        const std::string cgroup_path = GetCgroupPath(controller()->path(), uid, pid, true);
         *path = cgroup_path + "/" + file_name();
         return true;
     }
@@ -190,7 +241,7 @@ bool ProfileAttribute::GetPathForUID(uid_t uid, std::string* path) const {
         return true;
     }
 
-    const std::string cgroup_path = ConvertUidToPath(controller()->path(), uid, true);
+    const std::string cgroup_path = BuildCgroupUidDirPath(controller()->path(), uid, true);
     *path = cgroup_path + "/" + file_name();
     return true;
 }
@@ -308,7 +359,7 @@ SetCgroupAction::SetCgroupAction(const CgroupControllerWrapper& c, const std::st
 
 bool SetCgroupAction::AddTidToCgroup(pid_t tid, int fd, ResourceCacheType cache_type) const {
     if (tid <= 0) {
-        return true;
+        return false;
     }
 
     std::string value = std::to_string(tid);
@@ -345,8 +396,18 @@ bool SetCgroupAction::AddTidToCgroup(pid_t tid, int fd, ResourceCacheType cache_
 
 ProfileAction::CacheUseResult SetCgroupAction::UseCachedFd(ResourceCacheType cache_type,
                                                            int id) const {
+    if (cache_type < RCT_TASK || cache_type >= RCT_COUNT) {
+        LOG(ERROR) << "Invalid cache_type " << cache_type;
+        return ProfileAction::FAIL;
+    }
+
     std::lock_guard<std::mutex> lock(fd_mutex_);
     if (FdCacheHelper::IsCached(fd_[cache_type])) {
+        if (int fd = fd_[cache_type]; fcntl(fd, F_GETFD) == -1) {
+            PLOG(ERROR) << "FD (" << fd << ") is invalid for cache_type " << cache_type;
+            return ProfileAction::FAIL;
+        }
+
         // fd is cached, reuse it
         if (!AddTidToCgroup(id, fd_[cache_type], cache_type)) {
             LOG(ERROR) << "Failed to add task into cgroup";
@@ -714,18 +775,18 @@ bool CompactMemcgAction::Execute(const std::string& memory_current_path,
 
 bool CompactMemcgAction::ExecuteForUID(uid_t uid) const {
     const std::string memory_current_path =
-            ConvertUidToPath(cgroup_v2_root_path_.c_str(), uid, true) + MEMORY_CURRENT_FILE;
+            BuildCgroupUidDirPath(cgroup_v2_root_path_.c_str(), uid, true) + MEMORY_CURRENT_FILE;
     const std::string memory_reclaim_path =
-            ConvertUidToPath(cgroup_v2_root_path_.c_str(), uid, true) + MEMORY_RECLAIM_FILE;
+            BuildCgroupUidDirPath(cgroup_v2_root_path_.c_str(), uid, true) + MEMORY_RECLAIM_FILE;
 
     return Execute(memory_current_path, memory_reclaim_path);
 }
 
 bool CompactMemcgAction::ExecuteForProcess(uid_t uid, pid_t pid) const {
     const std::string memory_current_path =
-            ConvertUidPidToPath(cgroup_v2_root_path_.c_str(), uid, pid, true) + MEMORY_CURRENT_FILE;
+            GetCgroupPath(cgroup_v2_root_path_.c_str(), uid, pid, true) + MEMORY_CURRENT_FILE;
     const std::string memory_reclaim_path =
-            ConvertUidPidToPath(cgroup_v2_root_path_.c_str(), uid, pid, true) + MEMORY_RECLAIM_FILE;
+            GetCgroupPath(cgroup_v2_root_path_.c_str(), uid, pid, true) + MEMORY_RECLAIM_FILE;
 
     return Execute(memory_current_path, memory_reclaim_path);
 }
@@ -745,7 +806,7 @@ bool CompactMemcgAction::IsValid(const std::string& memory_reclaim_path) const {
 // Ensure memcgs are activated all the way down to UID cgroups
 bool CompactMemcgAction::IsValidForUID(uid_t uid) const {
     const std::string memory_reclaim_path =
-            ConvertUidToPath(cgroup_v2_root_path_.c_str(), uid, true) + MEMORY_RECLAIM_FILE;
+            BuildCgroupUidDirPath(cgroup_v2_root_path_.c_str(), uid, true) + MEMORY_RECLAIM_FILE;
 
     return IsValid(memory_reclaim_path);
 }
@@ -753,7 +814,7 @@ bool CompactMemcgAction::IsValidForUID(uid_t uid) const {
 // Ensure memcgs are activated all the way down to PID cgroups
 bool CompactMemcgAction::IsValidForProcess(uid_t uid, pid_t pid) const {
     const std::string memory_reclaim_path =
-            ConvertUidPidToPath(cgroup_v2_root_path_.c_str(), uid, pid, true) + MEMORY_RECLAIM_FILE;
+            GetCgroupPath(cgroup_v2_root_path_.c_str(), uid, pid, true) + MEMORY_RECLAIM_FILE;
 
     return IsValid(memory_reclaim_path);
 }
@@ -914,6 +975,13 @@ TaskProfiles::TaskProfiles() {
         !Load(CgroupMap::GetInstance(), TASK_PROFILE_DB_VENDOR_FILE)) {
         LOG(ERROR) << "Loading " << TASK_PROFILE_DB_VENDOR_FILE << " for [" << getpid()
                    << "] failed";
+    }
+
+    // load system_ext task profiles if the file exists
+    if (!access(TASK_PROFILE_DB_SYSTEM_EXT_FILE, F_OK) &&
+        !Load(CgroupMap::GetInstance(), TASK_PROFILE_DB_SYSTEM_EXT_FILE)) {
+        LOG(ERROR) << "Loading " << TASK_PROFILE_DB_SYSTEM_EXT_FILE
+                   << " for [" << getpid() << "] failed";
     }
 }
 

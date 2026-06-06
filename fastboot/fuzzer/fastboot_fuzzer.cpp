@@ -87,19 +87,24 @@ void FastbootFuzzer::InvokeParseApi() {
 bool FastbootFuzzer::MakeConnectedSockets(Socket::Protocol protocol, unique_ptr<Socket>* server,
                                           unique_ptr<Socket>* client,
                                           const string& hostname = "localhost") {
-    *server = Socket::NewServer(protocol, 0);
-    if (*server == nullptr) {
+    auto server_result = Socket::NewServer(protocol, 0);
+    if (!server_result.ok()) {
         return false;
     }
-    *client = Socket::NewClient(protocol, hostname, (*server)->GetLocalPort(), nullptr);
-    if (*client == nullptr) {
+    *server = std::move(*server_result);
+
+    auto client_result = Socket::NewClient(protocol, hostname, (*server)->GetLocalPort());
+    if (!client_result.ok()) {
         return false;
     }
+    *client = std::move(*client_result);
+
     if (protocol == Socket::Protocol::kTcp) {
-        *server = (*server)->Accept();
-        if (*server == nullptr) {
+        auto accept_result = (*server)->Accept();
+        if (!accept_result.ok()) {
             return false;
         }
+        *server = std::move(*accept_result);
     }
     return true;
 }
@@ -118,9 +123,10 @@ void FastbootFuzzer::InvokeSocket() {
             if (fdp_->ConsumeBool()) {
                 server->Close();
             }
-            server->ReceiveAll(&received[0], received.length(),
-                               /* timeout_ms */
-                               fdp_->ConsumeIntegralInRange<size_t>(kMinTimeout, kMaxTimeout));
+            (void)server->ReceiveAll(
+                    &received[0], received.length(),
+                    /* timeout_ms */
+                    fdp_->ConsumeIntegralInRange<size_t>(kMinTimeout, kMaxTimeout));
             server->Close();
             client->Close();
         }
@@ -152,10 +158,10 @@ void FastbootFuzzer::InvokeTcp() {
             tcp_mock->AddReceiveFailure();
         }
 
-        transport->Write(write_message.data(), write_message.length());
+        (void)transport->Write(write_message.data(), write_message.length());
 
         string buffer(read_message.length(), '\0');
-        transport->Read(&buffer[0], buffer.length());
+        (void)transport->Read(&buffer[0], buffer.length());
 
         transport->Close();
     }
@@ -225,9 +231,9 @@ void FastbootFuzzer::InvokeUdp() {
             } else {
                 udp_mock->AddReceive(ErrorPacket(i, read_message));
             }
-            transport->Write(write_message.data(), write_message.length());
+            (void)transport->Write(write_message.data(), write_message.length());
             string buffer(read_message.length(), '\0');
-            transport->Read(&buffer[0], buffer.length());
+            (void)transport->Read(&buffer[0], buffer.length());
         }
         transport->Close();
     }

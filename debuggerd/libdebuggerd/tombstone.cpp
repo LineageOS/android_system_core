@@ -30,17 +30,18 @@
 
 #include <memory>
 #include <string>
+#include <unordered_map>
 
 #include <android-base/file.h>
 #include <android-base/unique_fd.h>
 #include <android/log.h>
 #include <async_safe/log.h>
 #include <log/log.h>
-#include <private/android_filesystem_config.h>
 #include <unwindstack/AndroidUnwinder.h>
 #include <unwindstack/Error.h>
 #include <unwindstack/Regs.h>
 
+#include "debuggerd/handler.h"
 #include "libdebuggerd/backtrace.h"
 #include "libdebuggerd/open_files_list.h"
 #include "libdebuggerd/utility.h"
@@ -52,10 +53,12 @@ using android::base::unique_fd;
 
 using namespace std::literals::string_literals;
 
-void engrave_tombstone_ucontext(int tombstone_fd, int proto_fd, uint64_t abort_msg_address,
+void engrave_tombstone_ucontext(int tombstone_fd, int proto_fd,
+                                const debugger_process_info* debugger_process_info,
                                 siginfo_t* siginfo, ucontext_t* ucontext) {
   pid_t uid = getuid();
   pid_t pid = getpid();
+  pid_t ppid = getppid();
   pid_t target_tid = gettid();
 
   log_t log;
@@ -81,6 +84,7 @@ void engrave_tombstone_ucontext(int tombstone_fd, int proto_fd, uint64_t abort_m
       .tid = target_tid,
       .thread_name = std::move(thread_name),
       .pid = pid,
+      .ppid = ppid,
       .executable_name = std::move(executable_name),
       .command_line = std::move(command_line),
       .selinux_label = std::move(selinux_label),
@@ -101,6 +105,7 @@ void engrave_tombstone_ucontext(int tombstone_fd, int proto_fd, uint64_t abort_m
             .uid = thread.uid,
             .tid = tid,
             .pid = thread.pid,
+            .ppid = thread.ppid,
             .command_line = thread.command_line,
             .thread_name = get_thread_name(tid),
             .tagged_addr_ctrl = thread.tagged_addr_ctrl,
@@ -125,21 +130,48 @@ void engrave_tombstone_ucontext(int tombstone_fd, int proto_fd, uint64_t abort_m
   }
 
   ProcessInfo process_info;
-  process_info.abort_msg_address = abort_msg_address;
-  engrave_tombstone(unique_fd(dup(tombstone_fd)), unique_fd(dup(proto_fd)), &unwinder, threads,
-                    target_tid, process_info, nullptr, nullptr);
+  process_info.abort_msg_address = reinterpret_cast<uintptr_t>(debugger_process_info->abort_msg);
+  process_info.fdsan_table_address =
+      reinterpret_cast<uintptr_t>(debugger_process_info->fdsan_table);
+  process_info.crash_detail_page =
+      reinterpret_cast<uintptr_t>(debugger_process_info->crash_detail_page);
+
+  process_info.gwp_asan_state = reinterpret_cast<uintptr_t>(debugger_process_info->gwp_asan_state);
+  process_info.gwp_asan_metadata =
+      reinterpret_cast<uintptr_t>(debugger_process_info->gwp_asan_metadata);
+
+  process_info.scudo_region_info =
+      reinterpret_cast<uintptr_t>(debugger_process_info->scudo_region_info);
+  process_info.scudo_ring_buffer =
+      reinterpret_cast<uintptr_t>(debugger_process_info->scudo_ring_buffer);
+  process_info.scudo_ring_buffer_size = debugger_process_info->scudo_ring_buffer_size;
+  process_info.scudo_stack_depot =
+      reinterpret_cast<uintptr_t>(debugger_process_info->scudo_stack_depot);
+  process_info.scudo_stack_depot_size = debugger_process_info->scudo_stack_depot_size;
+
+  if (signal_has_si_addr(siginfo)) {
+    process_info.has_fault_address = true;
+    process_info.maybe_tagged_fault_address = reinterpret_cast<uintptr_t>(siginfo->si_addr);
+    process_info.untagged_fault_address = untag_address(process_info.maybe_tagged_fault_address);
+  }
+
+  std::unordered_map<uint64_t, std::string> vmflags;
+  get_vmflags(target_tid, vmflags);
+  engrave_tombstone(unique_fd(dup(tombstone_fd)), unique_fd(dup(proto_fd)), &unwinder, vmflags,
+                    threads, target_tid, process_info, nullptr, nullptr);
 }
 
 void engrave_tombstone(unique_fd output_fd, unique_fd proto_fd,
                        unwindstack::AndroidUnwinder* unwinder,
+                       const std::unordered_map<uint64_t, std::string>& vmflags,
                        const std::map<pid_t, ThreadInfo>& threads, pid_t target_thread,
                        const ProcessInfo& process_info, OpenFilesList* open_files,
                        std::string* amfd_data, const Architecture* guest_arch,
                        unwindstack::AndroidUnwinder* guest_unwinder) {
   // Don't copy log messages to tombstone unless this is a development device.
   Tombstone tombstone;
-  engrave_tombstone_proto(&tombstone, unwinder, threads, target_thread, process_info, open_files,
-                          guest_arch, guest_unwinder);
+  engrave_tombstone_proto(&tombstone, unwinder, vmflags, threads, target_thread, process_info,
+                          open_files, guest_arch, guest_unwinder);
 
   if (proto_fd != -1) {
     if (!tombstone.SerializeToFileDescriptor(proto_fd.get())) {
@@ -154,10 +186,61 @@ void engrave_tombstone(unique_fd output_fd, unique_fd proto_fd,
   log.tfd = output_fd.get();
   log.amfd_data = amfd_data;
 
-  tombstone_proto_to_text(
-      tombstone,
-      [&log](const std::string& line, bool should_log) {
-        _LOG(&log, should_log ? logtype::HEADER : logtype::LOGS, "%s\n", line.c_str());
-      },
-      [](const BacktraceFrame&) {});
+  auto symbolize = [](const BacktraceFrame&) { return std::string(); };
+  bool display_sp = false;
+
+  _LOG(&log, logtype::HEADER, "*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***\n");
+  _LOG(&log, logtype::HEADER, "%s", tombstone_proto_to_text::get_header(tombstone).c_str());
+
+  const auto& log_threads = tombstone.threads();
+  auto log_main_thread_it = log_threads.find(tombstone.tid());
+  if (log_main_thread_it == log_threads.end()) {
+    _LOG(&log, logtype::HEADER, "failed to find entry for main thread in tombstone");
+    return;
+  }
+
+  const auto& main_thread = log_main_thread_it->second;
+  auto thread_summary = tombstone_proto_to_text::get_main_thread_summary(symbolize, tombstone,
+                                                                         main_thread, display_sp);
+  _LOG(&log, logtype::HEADER, "%s", thread_summary.c_str());
+  _LOG(&log, logtype::LOGS, "%s", tombstone_proto_to_text::get_logs(tombstone, 50).c_str());
+  _LOG(&log, logtype::LOGS, "%s",
+       tombstone_proto_to_text::get_main_thread_details(tombstone, main_thread).c_str());
+
+  const auto& guest_threads = tombstone.guest_threads();
+  auto main_guest_thread_it = guest_threads.find(tombstone.tid());
+  if (main_guest_thread_it != guest_threads.end()) {
+    auto guest_thread = tombstone_proto_to_text::print_guest_thread(
+        symbolize, tombstone, main_guest_thread_it->second, tombstone.tid(), display_sp);
+    _LOG(&log, logtype::HEADER, "%s", guest_thread.c_str());
+  }
+
+  std::set<pid_t> thread_ids;
+  for (const auto& [tid, _] : log_threads) {
+    if (tid != tombstone.tid()) thread_ids.insert(tid);
+  }
+
+  for (const auto& tid : thread_ids) {
+    _LOG(&log, logtype::LOGS, "--- --- --- --- --- --- --- --- --- --- --- --- --- --- --- ---\n");
+    _LOG(&log, logtype::LOGS, "%s",
+         tombstone_proto_to_text::print_thread(symbolize, tombstone, log_threads.find(tid)->second,
+                                               display_sp)
+             .c_str());
+    auto guest_thread_it = guest_threads.find(tid);
+    if (guest_thread_it != guest_threads.end()) {
+      _LOG(&log, logtype::LOGS, "%s",
+           tombstone_proto_to_text::print_guest_thread(symbolize, tombstone,
+                                                       guest_thread_it->second, tid, display_sp)
+               .c_str());
+    }
+  }
+
+  if (tombstone.open_fds().size() > 0) {
+    _LOG(&log, logtype::LOGS, "\nopen files:\n");
+    for (const auto& fd : tombstone.open_fds()) {
+      _LOG(&log, logtype::LOGS, "%s", tombstone_proto_to_text::print_open_files(fd).c_str());
+    }
+  }
+
+  _LOG(&log, logtype::LOGS, "%s", tombstone_proto_to_text::get_logs(tombstone).c_str());
 }

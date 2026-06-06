@@ -38,31 +38,34 @@ SocketMock::~SocketMock() {
     }
 }
 
-bool SocketMock::Send(const void* data, size_t length) {
+Result<void> SocketMock::Send(const void* data, size_t length) {
     if (events_.empty()) {
         ADD_FAILURE() << "Send() was called when no message was expected";
-        return false;
+        return android::base::Error() << "Send() was called when no message was expected";
     }
 
     if (events_.front().type != EventType::kSend) {
         ADD_FAILURE() << "Send() was called out-of-order";
-        return false;
+        return android::base::Error() << "Send() was called out-of-order";
     }
 
     std::string message(reinterpret_cast<const char*>(data), length);
     if (events_.front().message != message) {
         ADD_FAILURE() << "Send() expected " << events_.front().message << ", but got " << message;
-        return false;
+        return android::base::Error() << "Send() message mismatch";
     }
 
     bool return_value = events_.front().status;
     events_.pop();
-    return return_value;
+    if (!return_value) {
+        return android::base::Error() << "mocked send failure";
+    }
+    return {};
 }
 
 // Mock out multi-buffer send to be one large send, since that's what it should looks like from
 // the user's perspective.
-bool SocketMock::Send(std::vector<cutils_socket_buffer_t> buffers) {
+Result<void> SocketMock::Send(std::vector<cutils_socket_buffer_t> buffers) {
     std::string data;
     for (const auto& buffer : buffers) {
         data.append(reinterpret_cast<const char*>(buffer.data), buffer.length);
@@ -70,56 +73,58 @@ bool SocketMock::Send(std::vector<cutils_socket_buffer_t> buffers) {
     return Send(data.data(), data.size());
 }
 
-ssize_t SocketMock::Receive(void* data, size_t length, int /*timeout_ms*/) {
+Result<size_t> SocketMock::Receive(void* data, size_t length, int /*timeout_ms*/) {
     if (events_.empty()) {
         ADD_FAILURE() << "Receive() was called when no message was ready";
-        return -1;
+        return android::base::Error() << "Receive() was called when no message was ready";
     }
 
     const Event& event = events_.front();
     if (event.type != EventType::kReceive) {
         ADD_FAILURE() << "Receive() was called out-of-order";
-        return -1;
+        return android::base::Error() << "Receive() was called out-of-order";
     }
 
     const std::string& message = event.message;
     if (message.length() > length) {
         ADD_FAILURE() << "Receive(): not enough bytes (" << length << ") for " << message;
-        return -1;
+        return android::base::Error()
+               << "Receive(): not enough bytes (" << length << ") for " << message;
     }
 
     receive_timed_out_ = event.status;
-    ssize_t return_value = message.length();
+    Result<size_t> result = message.length();
 
     // Empty message indicates failure.
     if (message.empty()) {
-        return_value = -1;
+        result = android::base::Error() << "Receive() failed";
     } else {
         memcpy(data, message.data(), message.length());
     }
 
     events_.pop();
-    return return_value;
+    return result;
 }
 
-int SocketMock::Close() {
-    return 0;
-}
+void SocketMock::Close() {}
 
-std::unique_ptr<Socket> SocketMock::Accept() {
+Result<std::unique_ptr<Socket>> SocketMock::Accept() {
     if (events_.empty()) {
         ADD_FAILURE() << "Accept() was called when no socket was ready";
-        return nullptr;
+        return android::base::Error() << "Accept() was called when no socket was ready";
     }
 
     if (events_.front().type != EventType::kAccept) {
         ADD_FAILURE() << "Accept() was called out-of-order";
-        return nullptr;
+        return android::base::Error() << "Accept() was called out-of-order";
     }
 
     std::unique_ptr<Socket> sock = std::move(events_.front().sock);
     events_.pop();
-    return sock;
+    if (!sock) {
+        return android::base::Error() << "mocked accept failure";
+    }
+    return std::move(sock);
 }
 
 void SocketMock::ExpectSend(std::string message) {

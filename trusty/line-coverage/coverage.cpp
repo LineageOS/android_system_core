@@ -121,7 +121,7 @@ Result<void> CoverageRecord::Open(int fd) {
     req.hdr.cmd = LINE_COVERAGE_CLIENT_CMD_OPEN;
     req.open_args.uuid = uuid_;
     auto ret = Rpc(&req, -1, &resp);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return Error() << "failed to open coverage client: " << ret.error();
     }
     record_len_ = resp.open_args.record_len;
@@ -144,7 +144,7 @@ Result<void> CoverageRecord::Open(int fd) {
     req.hdr.cmd = LINE_COVERAGE_CLIENT_CMD_SHARE_RECORD;
     req.share_record_args.shm_len = shm_len_;
     ret = Rpc(&req, dma_buf, &resp);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return Error() << "failed to send shared memory: " << ret.error();
     }
 
@@ -153,7 +153,7 @@ Result<void> CoverageRecord::Open(int fd) {
     req.hdr.cmd = LINE_COVERAGE_CLIENT_CMD_OPEN;
     req.open_args.uuid = uuid_;
     ret = Rpc(&req, -1, &resp);
-    if (!ret.ok()) {
+    if (!ret.has_value()) {
         return Error() << "failed to open coverage client: " << ret.error();
     }
 

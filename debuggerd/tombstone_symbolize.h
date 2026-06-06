@@ -26,7 +26,7 @@ class BacktraceFrame;
 class Symbolizer {
   android::base::unique_fd in_fd, out_fd;
 
-  std::string read_response();
+  std::string read_response() const;
 
  public:
   bool Start(const std::vector<std::string>& debug_file_directories);
@@ -36,7 +36,7 @@ class Symbolizer {
     uint64_t line, column;
   };
 
-  std::vector<Frame> SymbolizeCode(std::string path, uint64_t rel_pc);
+  std::vector<Frame> SymbolizeCode(const std::string& path, uint64_t rel_pc) const;
 };
 
-void symbolize_backtrace_frame(const BacktraceFrame& frame, Symbolizer& sym);
+std::string symbolize_backtrace_frame(const BacktraceFrame& frame, const Symbolizer& sym);

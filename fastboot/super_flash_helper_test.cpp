@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include <android-base/file.h>
+#include <android-base/strings.h>
 #include <android-base/unique_fd.h>
 #include <gtest/gtest.h>
 #include <sparse/sparse.h>
@@ -26,8 +27,11 @@
 using android::base::unique_fd;
 
 unique_fd OpenTestFile(const std::string& file, int flags) {
-    std::string path = "testdata/" + file;
+    if (android::base::StartsWith(file, "/")) {
+        return unique_fd{open(file.c_str(), flags)};
+    }
 
+    std::string path = "testdata/" + file;
     unique_fd fd(open(path.c_str(), flags));
     if (fd >= 0) {
         return fd;
@@ -57,7 +61,11 @@ TEST(SuperFlashHelper, ImageEquality) {
     ASSERT_TRUE(helper.Open(super_empty_fd));
     ASSERT_TRUE(helper.AddPartition("system_a", "system.img", false));
 
-    auto sparse_file = helper.GetSparseLayout();
+    auto sparse_layouts = helper.GetSparseLayout();
+    ASSERT_FALSE(sparse_layouts.empty());
+    auto iter = sparse_layouts.find("super");
+    ASSERT_NE(iter, sparse_layouts.end());
+    auto& sparse_file = iter->second;
     ASSERT_NE(sparse_file, nullptr);
 
     TemporaryFile fb_super;

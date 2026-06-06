@@ -15,6 +15,7 @@
 pub(crate) static DEFAULT_IO_DEPTH: u16 = 2;
 pub(crate) static DEFAULT_MAX_FDS: u16 = 128;
 pub(crate) static DEFAULT_EXIT_ON_ERROR: bool = false;
+pub(crate) static DEFAULT_RECORD_METRICS: bool = false;
 
 mod args_argh;
 use args_argh as args_internal;
@@ -50,7 +51,8 @@ fn verify_and_fix(args: &mut MainArgs) -> Result<(), Error> {
     match &mut args.nested {
         SubCommands::Record(arg) => {
             if arg.debug && arg.int_path.is_none() {
-                arg.int_path = Some(PathBuf::from(format!("{}.int", arg.path.to_str().unwrap())));
+                let path = arg.get_pack_path();
+                arg.int_path = Some(PathBuf::from(format!("{}.int", path.to_str().unwrap())));
             }
 
             if let Some(p) = &arg.int_path {

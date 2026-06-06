@@ -21,6 +21,7 @@
 #include <inttypes.h>
 #include <linux/securebits.h>
 #include <sched.h>
+#include <signal.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -122,7 +123,7 @@ static bool ExpandArgsAndExecv(const std::vector<std::string>& args, bool sigsto
     c_strings.push_back(const_cast<char*>(args[0].data()));
     for (std::size_t i = 1; i < args.size(); ++i) {
         auto expanded_arg = ExpandProps(args[i]);
-        if (!expanded_arg.ok()) {
+        if (!expanded_arg.has_value()) {
             LOG(FATAL) << args[0] << ": cannot expand arguments': " << expanded_arg.error();
         }
         expanded_args[i] = *expanded_arg;
@@ -198,12 +199,11 @@ void Service::NotifyStateChange(const std::string& new_state) const {
 }
 
 void Service::KillProcessGroup(int signal) {
-    // Always attempt the process kill if process is still running.
-    // Cgroup clean up routines are idempotent. It's safe to call
-    // killProcessGroup repeatedly. During shutdown, `init` will
-    // call this function to send SIGTERM/SIGKILL to all processes.
-    // These signals must be sent for a successful shutdown.
-    if (!process_cgroup_empty_ || IsRunning()) {
+    // If we've already seen a successful result from killProcessGroup*(), then we have removed
+    // the cgroup already and calling these functions a second time will simply result in an error.
+    // This is true regardless of which signal was sent.
+    // These functions handle their own logging, so no additional logging is needed.
+    if (!process_cgroup_empty_) {
         LOG(INFO) << "Sending " << SignalName(signal) << " to service '" << name_ << "' (pid "
                   << pid_ << ") process group...";
         int r;
@@ -236,7 +236,8 @@ void Service::SetProcessAttributesAndCaps(InterprocessFifo setsid_finished) {
         }
     }
 
-    if (auto result = SetProcessAttributes(proc_attr_, std::move(setsid_finished)); !result.ok()) {
+    if (auto result = SetProcessAttributes(proc_attr_, std::move(setsid_finished));
+        !result.has_value()) {
         LOG(FATAL) << "cannot set attribute for " << name_ << ": " << result.error();
     }
 
@@ -439,7 +440,7 @@ Result<void> Service::ExecStart() {
 
     flags_ |= SVC_ONESHOT;
 
-    if (auto result = Start(); !result.ok()) {
+    if (auto result = Start(); !result.has_value()) {
         return result;
     }
 
@@ -486,12 +487,6 @@ Result<void> Service::CheckConsole() {
 
 // Configures the memory cgroup properties for the service.
 void Service::ConfigureMemcg() {
-    if (swappiness_ != -1) {
-        if (!setProcessGroupSwappiness(uid(), pid_, swappiness_)) {
-            PLOG(ERROR) << "setProcessGroupSwappiness failed";
-        }
-    }
-
     if (soft_limit_in_bytes_ != -1) {
         if (!setProcessGroupSoftLimit(uid(), pid_, soft_limit_in_bytes_)) {
             PLOG(ERROR) << "setProcessGroupSoftLimit failed";
@@ -529,7 +524,7 @@ void Service::ConfigureMemcg() {
 // Enters namespaces, sets environment variables, writes PID files and runs the service executable.
 void Service::RunService(const std::vector<Descriptor>& descriptors,
                          InterprocessFifo cgroups_activated, InterprocessFifo setsid_finished) {
-    if (auto result = EnterNamespaces(namespaces_, name_, mount_namespace_); !result.ok()) {
+    if (auto result = EnterNamespaces(namespaces_, name_, mount_namespace_); !result.has_value()) {
         LOG(FATAL) << "Service '" << name_ << "' failed to set up namespaces: " << result.error();
     }
 
@@ -544,14 +539,14 @@ void Service::RunService(const std::vector<Descriptor>& descriptors,
         descriptor.Publish();
     }
 
-    if (auto result = WritePidToFiles(&writepid_files_); !result.ok()) {
+    if (auto result = WritePidToFiles(&writepid_files_); !result.has_value()) {
         LOG(ERROR) << "failed to write pid to files: " << result.error();
     }
 
     // Wait until the cgroups have been created and until the cgroup controllers have been
     // activated.
     Result<uint8_t> byte = cgroups_activated.Read();
-    if (!byte.ok()) {
+    if (!byte.has_value()) {
         LOG(ERROR) << name_ << ": failed to read from notification channel: " << byte.error();
     }
     cgroups_activated.Close();
@@ -632,12 +627,12 @@ Result<void> Service::Start() {
     OR_RETURN(cgroups_activated.Initialize());
     OR_RETURN(setsid_finished.Initialize());
 
-    if (Result<void> result = CheckConsole(); !result.ok()) {
+    if (Result<void> result = CheckConsole(); !result.has_value()) {
         return result;
     }
 
     auto expanded_path = ExpandProps(args_[0]);
-    if (!expanded_path.ok()) {
+    if (!expanded_path.has_value()) {
         flags_ |= SVC_DISABLED;
         return ErrnoError() << "Cannot expand path: " << expanded_path.error();
     }
@@ -654,7 +649,7 @@ Result<void> Service::Start() {
         scon = seclabel_;
     } else {
         auto result = ComputeContextFromExecutable(args_[0]);
-        if (!result.ok()) {
+        if (!result.has_value()) {
             return result.error();
         }
         scon = *result;
@@ -669,7 +664,7 @@ Result<void> Service::Start() {
 
     std::vector<Descriptor> descriptors;
     for (const auto& socket : sockets_) {
-        if (auto result = socket.Create(scon); result.ok()) {
+        if (auto result = socket.Create(scon); result.has_value()) {
             descriptors.emplace_back(std::move(*result));
         } else {
             LOG(INFO) << "Could not create socket '" << socket.name << "': " << result.error();
@@ -677,7 +672,7 @@ Result<void> Service::Start() {
     }
 
     for (const auto& file : files_) {
-        if (auto result = file.Create(); result.ok()) {
+        if (auto result = file.Create(); result.has_value()) {
             descriptors.emplace_back(std::move(*result));
         } else {
             LOG(INFO) << "Could not open file '" << file.name << "': " << result.error();
@@ -685,7 +680,7 @@ Result<void> Service::Start() {
     }
 
     if (shared_kallsyms_file_) {
-        if (auto result = CreateSharedKallsymsFd(); result.ok()) {
+        if (auto result = CreateSharedKallsymsFd(); result.has_value()) {
             descriptors.emplace_back(std::move(*result));
         } else {
             LOG(INFO) << "Could not obtain a copy of /proc/kallsyms: " << result.error();
@@ -732,12 +727,12 @@ Result<void> Service::Start() {
     process_cgroup_empty_ = false;
 
     if (CgroupsAvailable()) {
-        bool use_memcg = swappiness_ != -1 || soft_limit_in_bytes_ != -1 || limit_in_bytes_ != -1 ||
+        bool use_memcg = soft_limit_in_bytes_ != -1 || limit_in_bytes_ != -1 ||
                          limit_percent_ != -1 || !limit_property_.empty();
         errno = -createProcessGroup(uid(), pid_, use_memcg);
         if (errno != 0) {
             Result<void> result = cgroups_activated.Write(kActivatingCgroupsFailed);
-            if (!result.ok()) {
+            if (!result.has_value()) {
                 return Error() << "Sending notification failed: " << result.error();
             }
             return Error() << "createProcessGroup(" << uid() << ", " << pid_ << ", " << use_memcg
@@ -762,7 +757,7 @@ Result<void> Service::Start() {
         }
     }
 
-    if (Result<void> result = cgroups_activated.Write(kCgroupsActivated); !result.ok()) {
+    if (Result<void> result = cgroups_activated.Write(kCgroupsActivated); !result.has_value()) {
         return Error() << "Sending cgroups activated notification failed: " << result.error();
     }
 
@@ -783,8 +778,8 @@ Result<void> Service::Start() {
     } else {
         // The Read() call below will return an error if the child is killed.
         if (Result<uint8_t> result = setsid_finished.Read();
-            !result.ok() || *result != kSetSidFinished) {
-            if (!result.ok()) {
+            !result.has_value() || *result != kSetSidFinished) {
+            if (!result.has_value()) {
                 return Error() << "Waiting for setsid() failed: " << result.error();
             } else {
                 return Error() << "Waiting for setsid() failed: " << static_cast<uint32_t>(*result)
@@ -817,7 +812,7 @@ void Service::SetMountNamespace() {
     }
     // Services in the following list start in the "default" mount namespace.
     // Note that they should use bootstrap bionic if they start before APEXes are ready.
-    static const std::set<std::string> kUseDefaultMountNamespace = {
+    [[clang::no_destroy]] static const std::set<std::string> kUseDefaultMountNamespace = {
             "ueventd",           // load firmwares from APEXes
             "hwservicemanager",  // load VINTF fragments from APEXes
             "servicemanager",    // load VINTF fragments from APEXes
@@ -861,8 +856,8 @@ unique_fd Service::CreateSigchldFd() {
 
 void Service::OpenAndSaveStaticKallsymsFd() {
     Result<Descriptor> result = CreateSharedKallsymsFd();
-    if (!result.ok()) {
-      LOG(ERROR) << result.error();
+    if (!result.has_value()) {
+        LOG(ERROR) << result.error();
     }
 }
 
@@ -957,7 +952,7 @@ void Service::Restart() {
         StopOrReset(SVC_RESTART);
     } else if (!(flags_ & SVC_RESTARTING)) {
         /* Just start the service since it's not running. */
-        if (auto result = Start(); !result.ok()) {
+        if (auto result = Start(); !result.has_value()) {
             LOG(ERROR) << "Could not restart '" << name_ << "': " << result.error();
         }
     } /* else: Service is restarting anyways. */
@@ -1036,7 +1031,7 @@ Result<std::unique_ptr<Service>> Service::MakeTemporaryOneshotService(
     Result<uid_t> uid = 0;
     if (command_arg > 3) {
         uid = DecodeUid(args[2]);
-        if (!uid.ok()) {
+        if (!uid.has_value()) {
             return Error() << "Unable to decode UID for '" << args[2] << "': " << uid.error();
         }
     }
@@ -1044,13 +1039,13 @@ Result<std::unique_ptr<Service>> Service::MakeTemporaryOneshotService(
     std::vector<gid_t> supp_gids;
     if (command_arg > 4) {
         gid = DecodeUid(args[3]);
-        if (!gid.ok()) {
+        if (!gid.has_value()) {
             return Error() << "Unable to decode GID for '" << args[3] << "': " << gid.error();
         }
         std::size_t nr_supp_gids = command_arg - 1 /* -- */ - 4 /* exec SECLABEL UID GID */;
         for (size_t i = 0; i < nr_supp_gids; ++i) {
             auto supp_gid = DecodeUid(args[4 + i]);
-            if (!supp_gid.ok()) {
+            if (!supp_gid.has_value()) {
                 return Error() << "Unable to decode GID for '" << args[4 + i]
                                << "': " << supp_gid.error();
             }

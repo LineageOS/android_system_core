@@ -21,9 +21,24 @@
       "File": "top-app/cpus"
     },
     {
+      "Name": "MemEvents",
+      "Controller": "memory",
+      "File": "memory.events"
+    },
+    {
       "Name": "MemStats",
       "Controller": "memory",
       "File": "memory.stat"
+    },
+    {
+      "Name": "MemCurrent",
+      "Controller": "memory",
+      "File": "memory.current"
+    },
+    {
+      "Name": "MemHigh",
+      "Controller": "memory",
+      "File": "memory.high"
     },
     {
       "Name": "MemLimit",
@@ -38,9 +53,9 @@
       "FileV2": "memory.low"
     },
     {
-      "Name": "MemSwappiness",
+      "Name": "SwapMax",
       "Controller": "memory",
-      "File": "memory.swappiness"
+      "File": "memory.swap.max"
     },
     {
       "Name": "MemUsage",
@@ -81,6 +96,11 @@
       "Name": "FreezerState",
       "Controller": "freezer",
       "File": "cgroup.freeze"
+    },
+    {
+      "Name": "CgroupKill",
+      "Controller": "cgroup2",
+      "File": "cgroup.kill"
     },
     {
       "Name": "CgroupProcs",
@@ -599,15 +619,6 @@
             "Name": "MemSoftLimit",
             "Value": "16M"
           }
-        },
-        {
-          "Name": "SetAttribute",
-          "Params":
-          {
-            "Name": "MemSwappiness",
-            "Value": "150"
-
-          }
         }
       ]
     },
@@ -620,14 +631,6 @@
           {
             "Name": "MemSoftLimit",
             "Value": "512M"
-          }
-        },
-        {
-          "Name": "SetAttribute",
-          "Params":
-          {
-            "Name": "MemSwappiness",
-            "Value": "100"
           }
         }
       ]
@@ -759,6 +762,14 @@
     {
       "Name": "InputPolicy",
       "Profiles": [ "RealTimeInputScheduling", "MaxPerformance", "ProcessCapacityMax", "TimerSlackNormal" ]
+    },
+    {
+      "Name": "CPUSET_LMKD_REAP_TARGET",
+      "Profiles": [ "CPUSET_SP_FOREGROUND" ]
+    },
+    {
+      "Name": "SCHED_LMKD_REAP_TARGET",
+      "Profiles": [ "SCHED_SP_FOREGROUND" ]
     }
   ]
 }

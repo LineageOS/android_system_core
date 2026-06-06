@@ -91,7 +91,8 @@ namespace init {
 
 static bool shutting_down = false;
 
-static const std::set<std::string> kDebuggingServices{"tombstoned", "logd", "adbd", "console"};
+[[clang::no_destroy]] static const std::set<std::string> kDebuggingServices{"tombstoned", "logd",
+                                                                            "adbd", "console"};
 
 static void PersistRebootReason(const char* reason, bool write_to_property) {
     if (write_to_property) {
@@ -170,7 +171,7 @@ static void TurnOffBacklight() {
         LOG(WARNING) << "cannot find blank_screen in TurnOffBacklight";
         return;
     }
-    if (auto result = service->Start(); !result.ok()) {
+    if (auto result = service->Start(); !result.has_value()) {
         LOG(WARNING) << "Could not start blank_screen service: " << result.error();
     }
 }
@@ -255,13 +256,6 @@ static void DumpPartitions() {
 }
 
 static void DumpUmountDebuggingInfo() {
-    int status;
-    if (!security_getenforce()) {
-        LOG(INFO) << "Run lsof";
-        const char* lsof_argv[] = {"/system/bin/lsof"};
-        logwrap_fork_execvp(arraysize(lsof_argv), lsof_argv, &status, false, LOG_KLOG, true,
-                            nullptr);
-    }
     DumpPartitions();
     // dump current CPU stack traces and uninterruptible tasks
     WriteStringToFile("l", PROC_SYSRQ);
@@ -354,19 +348,19 @@ static void KillAllProcesses(bool force) {
 }
 
 static UmountStat UmountPartitions(std::chrono::milliseconds timeout, bool ota_update_in_progress) {
-    // If we have no time left, kill them all as fast as possible by sending SIGKILL. Otherwise
-    // SIGTERM so that they can gracefully exit.
-    bool immediate = timeout == 0ms;
-    // Terminate the services before unmounting partitions. If we have some time left, give them a
-    // chance for a graceful shutdown by sending SIGTERM. If not, kill immediately by sending
-    // SIGKILL.
+    const bool immediate = timeout == 0ms;
+
+    // Terminate the services before unmounting partitions.
     for (const auto& s : ServiceList::GetInstance()) {
         if (s->IsShutdownCritical()) {
             LOG(INFO) << "Shutdown service: " << s->name();
+
+            // Terminate to prevent service restarting
+            s->Terminate();
+
+            // If we have no time left, kill as fast as possible by sending SIGKILL.
             if (immediate) {
                 s->Timeout();
-            } else {
-                s->Terminate();
             }
         }
     }
@@ -478,7 +472,7 @@ static void RebootMonitorThread(unsigned int cmd, const Timer& shutdown_timer) {
 
 // Create reboot/shutdown monitor thread
 static void StartRebootMonitorThread(unsigned int cmd, const Timer& shutdown_timer) {
-    static std::atomic_flag started{};
+    [[clang::no_destroy]] static std::atomic_flag started{};
 
     // Only allow the monitor to be started once.
     if (started.test_and_set(std::memory_order_acquire)) {
@@ -593,6 +587,26 @@ static Result<void> KillZramBackingDevice() {
         return {};
     }
 
+    // shutdown zram handle even if it is mis-configured without a backing device.
+    Timer swap_timer;
+    LOG(INFO) << "swapoff() start...";
+    if (swapoff(ZRAM_DEVICE) == -1) {
+        if (errno == EINVAL) {
+            LOG(INFO) << "No active swap on " << ZRAM_DEVICE << "; skipping swapoff.";
+        } else if (errno == ENOENT) {
+            LOG(INFO) << ZRAM_DEVICE << " does not exist; skipping swapoff.";
+        } else {
+            return ErrnoError() << "zram_backing_dev: swapoff(" << ZRAM_DEVICE << ") failed";
+        }
+    } else {
+        LOG(INFO) << "swapoff() took " << swap_timer;
+    }
+
+    if (!WriteStringToFile("1", ZRAM_RESET)) {
+        return Error() << "zram_backing_dev: reset (" << ZRAM_RESET << ")"
+                       << " failed";
+    }
+
     if (access(ZRAM_BACK_DEV, F_OK) != 0 && errno == ENOENT) {
         LOG(INFO) << "No zram backing device configured";
         return {};
@@ -607,18 +621,6 @@ static Result<void> KillZramBackingDevice() {
     if (android::base::StartsWith(backing_dev, "none")) {
         LOG(INFO) << "No zram backing device configured";
         return {};
-    }
-
-    // shutdown zram handle
-    Timer swap_timer;
-    LOG(INFO) << "swapoff() start...";
-    if (swapoff(ZRAM_DEVICE) == -1) {
-        return ErrnoError() << "zram_backing_dev: swapoff (" << backing_dev << ")" << " failed";
-    }
-    LOG(INFO) << "swapoff() took " << swap_timer;
-
-    if (!WriteStringToFile("1", ZRAM_RESET)) {
-        return Error() << "zram_backing_dev: reset (" << backing_dev << ")" << " failed";
     }
 
     if (!android::base::ReadFileToString(ZRAM_BACK_DEV, &backing_dev)) {
@@ -879,7 +881,7 @@ static void DoReboot(unsigned int cmd, const std::string& reason,
             // keep debugging tools until non critical ones are all gone.
             s->SetShutdownCritical();
         } else if (to_starts.count(s->name())) {
-            if (auto result = s->Start(); !result.ok()) {
+            if (auto result = s->Start(); !result.has_value()) {
                 LOG(ERROR) << "Could not start shutdown 'to_start' service '" << s->name()
                            << "': " << result.error();
             }
@@ -888,7 +890,7 @@ static void DoReboot(unsigned int cmd, const std::string& reason,
             // Need these for shutdown animations.
         } else if (s->IsShutdownCritical()) {
             // Start shutdown critical service if not started.
-            if (auto result = s->Start(); !result.ok()) {
+            if (auto result = s->Start(); !result.has_value()) {
                 LOG(ERROR) << "Could not start shutdown critical service '" << s->name()
                            << "': " << result.error();
             }
@@ -976,7 +978,7 @@ static void DoReboot(unsigned int cmd, const std::string& reason,
 
     LOG(INFO) << "Ready to unmount apexes. So far shutdown sequence took " << t;
     // 6. unmount active apexes, otherwise they might prevent clean unmount of /data.
-    if (auto ret = UnmountAllApexes(); !ret.ok()) {
+    if (auto ret = UnmountAllApexes(); !ret.has_value()) {
         LOG(ERROR) << ret.error();
     }
     UmountStat stat = TryUmount(cmd, clean_shutdown_timeout - t.duration());

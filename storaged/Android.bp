@@ -24,7 +24,7 @@ cc_defaults {
     shared_libs: [
         "android.hardware.health@1.0",
         "android.hardware.health@2.0",
-        "android.hardware.health-V4-ndk",
+        "android.hardware.health-V5-ndk",
         "libbase",
         "libbinder",
         "libbinder_ndk",
@@ -151,7 +151,6 @@ cc_defaults {
         cc: [
             "dvander@google.com",
         ],
-        triage_assignee: "waghpawan@google.com",
     },
 }
 

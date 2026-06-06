@@ -33,13 +33,7 @@
 #include <processgroup/setup.h>
 #include <processgroup/util.h>
 
-#include "../build_flags.h"
 #include "../internal.h"
-
-static constexpr const char* CGROUPS_DESC_FILE = "/etc/cgroups.json";
-static constexpr const char* CGROUPS_DESC_VENDOR_FILE = "/vendor/etc/cgroups.json";
-
-static constexpr const char* TEMPLATE_CGROUPS_DESC_API_FILE = "/etc/task_profiles/cgroups_%u.json";
 
 static bool ChangeDirModeAndOwner(const std::string& path, mode_t mode, const std::string& uid,
                                   const std::string& gid, bool permissive_mode = false) {
@@ -237,9 +231,8 @@ static bool SetupCgroup(const CgroupDescriptor&) {
 
 CgroupDescriptor::CgroupDescriptor(uint32_t version, const std::string& name,
                                    const std::string& path, mode_t mode, const std::string& uid,
-                                   const std::string& gid, uint32_t flags,
-                                   uint32_t max_activation_depth)
-    : controller_(version, flags, name, path, max_activation_depth),
+                                   const std::string& gid, uint32_t flags)
+    : controller_(version, flags, name, path),
       mode_(mode),
       uid_(uid),
       gid_(gid) {}
@@ -296,19 +289,15 @@ bool CgroupSetup() {
         }
     }
 
-    // System / app isolation.
-    // This really belongs in early-init in init.rc, but we cannot use the flag there.
-    if (android::libprocessgroup_flags::cgroup_v2_sys_app_isolation()) {
-        const auto it = descriptors.find(CGROUPV2_HIERARCHY_NAME);
-        const std::string cgroup_v2_root = (it == descriptors.end())
-                                                   ? CGROUP_V2_ROOT_DEFAULT
-                                                   : it->second.controller()->path();
+    const auto it = descriptors.find(CGROUPV2_HIERARCHY_NAME);
+    const std::string cgroup_v2_root = (it == descriptors.end())
+                                               ? CGROUP_V2_ROOT_DEFAULT
+                                               : it->second.controller()->path();
 
-        LOG(INFO) << "Using system/app isolation under: " << cgroup_v2_root;
-        if (!CreateV2SubHierarchy(cgroup_v2_root + "/apps", descriptors) ||
-            !CreateV2SubHierarchy(cgroup_v2_root + "/system", descriptors)) {
-            return false;
-        }
+    LOG(INFO) << "Using system/app isolation under: " << cgroup_v2_root;
+    if (!CreateV2SubHierarchy(cgroup_v2_root + "/apps", descriptors) ||
+        !CreateV2SubHierarchy(cgroup_v2_root + "/system", descriptors)) {
+        return false;
     }
 
     return true;

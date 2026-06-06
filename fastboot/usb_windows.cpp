@@ -26,18 +26,22 @@
  * SUCH DAMAGE.
  */
 
-#include <windows.h>
-#include <winerror.h>
-#include <errno.h>
-#include <usb100.h>
 #include <adb_api.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <usb100.h>
+#include <windows.h>
+#include <winerror.h>
 
 #include <memory>
 #include <string>
 
 #include "usb.h"
+#include "win_error.h"
+
+using android::base::Error;
+using android::base::SystemErrorCodeToString;
+using fastboot::WinError;
 
 //#define TRACE_USB 1
 #if TRACE_USB
@@ -71,10 +75,10 @@ class WindowsUsbTransport : public UsbTransport {
     WindowsUsbTransport(std::unique_ptr<usb_handle> handle) : handle_(std::move(handle)) {}
     ~WindowsUsbTransport() override;
 
-    ssize_t Read(void* data, size_t len) override;
-    ssize_t Write(const void* data, size_t len) override;
-    int Close() override;
-    int Reset() override;
+    Result<size_t> Read(void* data, size_t len) override;
+    Result<size_t> Write(const void* data, size_t len) override;
+    void Close() override;
+    void Reset() override;
 
   private:
     std::unique_ptr<usb_handle> handle_;
@@ -106,7 +110,6 @@ std::unique_ptr<usb_handle> do_usb_open(const wchar_t* interface_name) {
     ret->adb_interface = AdbCreateInterfaceByName(interface_name);
 
     if (nullptr == ret->adb_interface) {
-        errno = GetLastError();
         DBG("failed to open interface %S\n", interface_name);
         return nullptr;
     }
@@ -146,14 +149,12 @@ std::unique_ptr<usb_handle> do_usb_open(const wchar_t* interface_name) {
     }
 
     // Something went wrong.
-    errno = GetLastError();
     usb_cleanup_handle(ret.get());
-    SetLastError(errno);
 
     return nullptr;
 }
 
-ssize_t WindowsUsbTransport::Write(const void* data, size_t len) {
+Result<size_t> WindowsUsbTransport::Write(const void* data, size_t len) {
     unsigned long time_out = 5000;
     unsigned long written = 0;
     unsigned count = 0;
@@ -166,13 +167,13 @@ ssize_t WindowsUsbTransport::Write(const void* data, size_t len) {
             int xfer = (len > MAX_USBFS_BULK_SIZE) ? MAX_USBFS_BULK_SIZE : len;
             ret = AdbWriteEndpointSync(handle_->adb_write_pipe, const_cast<void*>(data), xfer,
                                        &written, time_out);
-            errno = GetLastError();
-            DBG("AdbWriteEndpointSync returned %d, errno: %d\n", ret, errno);
             if (ret == 0) {
+                DWORD error_code = GetLastError();
+                DBG("AdbWriteEndpointSync failed: %s\n",
+                    SystemErrorCodeToString(error_code).c_str());
                 // assume ERROR_INVALID_HANDLE indicates we are disconnected
-                if (errno == ERROR_INVALID_HANDLE)
-                usb_kick(handle_.get());
-                return -1;
+                if (error_code == ERROR_INVALID_HANDLE) usb_kick(handle_.get());
+                return WinError(error_code) << "AdbWriteEndpointSync failed";
             }
 
             count += written;
@@ -184,15 +185,13 @@ ssize_t WindowsUsbTransport::Write(const void* data, size_t len) {
         }
     } else {
         DBG("usb_write NULL handle\n");
-        SetLastError(ERROR_INVALID_HANDLE);
+        return WinError(ERROR_INVALID_HANDLE) << "usb_write NULL handle";
     }
 
-    DBG("usb_write failed: %d\n", errno);
-
-    return -1;
+    return WinError() << "usb_write failed";
 }
 
-ssize_t WindowsUsbTransport::Read(void* data, size_t len) {
+Result<size_t> WindowsUsbTransport::Read(void* data, size_t len) {
     unsigned long time_out = 0;
     unsigned long read = 0;
     size_t count = 0;
@@ -204,13 +203,12 @@ ssize_t WindowsUsbTransport::Read(void* data, size_t len) {
             size_t xfer = (len > MAX_USBFS_BULK_SIZE) ? MAX_USBFS_BULK_SIZE : len;
 
             ret = AdbReadEndpointSync(handle_->adb_read_pipe, data, xfer, &read, time_out);
-            errno = GetLastError();
-            DBG("usb_read got: %lu, expected: %zu, errno: %d\n", read, xfer, errno);
             if (ret == 0) {
+                DWORD error_code = GetLastError();
+                DBG("usb_read failed: %s\n", SystemErrorCodeToString(error_code).c_str());
                 // assume ERROR_INVALID_HANDLE indicates we are disconnected
-                if (errno == ERROR_INVALID_HANDLE)
-                    usb_kick(handle_.get());
-                break;
+                if (error_code == ERROR_INVALID_HANDLE) usb_kick(handle_.get());
+                return WinError(error_code) << "usb_read failed";
             }
             count += read;
             len -= read;
@@ -220,12 +218,10 @@ ssize_t WindowsUsbTransport::Read(void* data, size_t len) {
         }
     } else {
         DBG("usb_read NULL handle\n");
-        SetLastError(ERROR_INVALID_HANDLE);
+        return WinError(ERROR_INVALID_HANDLE) << "usb_read NULL handle";
     }
 
-    DBG("usb_read failed: %d\n", errno);
-
-    return -1;
+    return Error() << "usb_read failed";
 }
 
 void usb_cleanup_handle(usb_handle* handle) {
@@ -249,7 +245,6 @@ void usb_kick(usb_handle* handle) {
         usb_cleanup_handle(handle);
     } else {
         SetLastError(ERROR_INVALID_HANDLE);
-        errno = ERROR_INVALID_HANDLE;
     }
 }
 
@@ -257,7 +252,7 @@ WindowsUsbTransport::~WindowsUsbTransport() {
     Close();
 }
 
-int WindowsUsbTransport::Close() {
+void WindowsUsbTransport::Close() {
     DBG("usb_close\n");
 
     if (nullptr != handle_) {
@@ -265,14 +260,11 @@ int WindowsUsbTransport::Close() {
         usb_cleanup_handle(handle_.get());
         handle_.reset();
     }
-
-    return 0;
 }
 
-int WindowsUsbTransport::Reset() {
+void WindowsUsbTransport::Reset() {
     DBG("usb_reset currently unsupported\n\n");
     // TODO, this is a bit complicated since it is using ADB
-    return -1;
 }
 
 int recognized_device(usb_handle* handle, ifc_match_func callback) {

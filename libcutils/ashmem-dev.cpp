@@ -44,7 +44,7 @@
 /*
  * Implementation of the userspace ashmem API for devices.
  *
- * This may use ashmem or memfd. See has_memfd_support().
+ * This may use ashmem or memfd. See use_memfd().
  *
  * See ashmem-host.cpp for the temporary file based alternative for the host.
  */
@@ -55,61 +55,59 @@ static std::atomic<dev_t> __ashmem_rdev;
 /* set to true for verbose logging and other debug  */
 static bool debug_log = false;
 
-/* Determine if memfd can be supported. This is just one-time hardwork
- * which will be cached by the caller.
- */
-static bool __has_memfd_support() {
-    // Used to turn on/off the detection at runtime, in the future this
-    // property will be removed once we switch everything over to memfd.
-    //
-    // This can be set to true from the adb shell for debugging.
-    if (!android::base::GetBoolProperty("sys.use_memfd", false)) {
+static bool __use_memfd() {
+    // Used to force enable memfd usage. In the future this property will be removed once we switch
+    // everything over to memfd.
+    if (android::base::GetBoolProperty("sys.use_memfd", false)) {
         if (debug_log) {
-            ALOGD("sys.use_memfd=false so memfd disabled");
+            ALOGD("sys.use_memfd=true so using memfd");
+        }
+        return true;
+    }
+
+    // Ensure that the kernel supports the memfd_class policy capability.
+    if (access("/sys/fs/selinux/policy_capabilities/memfd_class", F_OK) != 0) {
+        if (debug_log) {
+            ALOGD("Not using memfd: kernel does not support memfd_class sepolicy capability");
         }
         return false;
     }
 
-    // Check that the kernel supports memfd_create().
-    // This code needs to build on API levels before 30,
-    // so we can't use the libc wrapper.
-    android::base::unique_fd fd(
-            syscall(__NR_memfd_create, "test_android_memfd", MFD_CLOEXEC | MFD_ALLOW_SEALING));
-    if (fd == -1) {
-        ALOGE("memfd_create() failed: %m, no memfd support");
+    // Per VSR-3.5.2-004, the memfd_class policy capability is required for devices with vendor API
+    // level 202604+, so use memfd on those devices.
+    const int min_vendor_api_level = 202604;
+    const int vendor_api_level = android::base::GetIntProperty("ro.vendor.api_level", -1);
+    if (vendor_api_level < min_vendor_api_level) {
+        if (debug_log) {
+            ALOGD("Not using memfd: device vendor API level %d < %d the minimum vendor API level required for memfd",
+                  vendor_api_level, min_vendor_api_level);
+        }
         return false;
     }
 
-    // Check that the kernel supports sealing.
-    if (fcntl(fd, F_ADD_SEALS, F_SEAL_FUTURE_WRITE) == -1) {
-        ALOGE("fcntl(F_ADD_SEALS) failed: %m, no memfd support");
-        return false;
-    }
-
-    // Check that the kernel supports truncation.
-    size_t buf_size = getpagesize();
-    if (ftruncate(fd, buf_size) == -1) {
-        ALOGE("ftruncate(%zd) failed to set memfd buffer size: %m, no memfd support", buf_size);
-        return false;
-    }
-
-    // Check that the kernel supports the ashmem ioctls on a memfd.
-    int ashmem_size = TEMP_FAILURE_RETRY(ioctl(fd, ASHMEM_GET_SIZE, 0));
-    if (ashmem_size != static_cast<int>(buf_size)) {
-        ALOGE("ioctl(ASHMEM_GET_SIZE): %d != buf_size: %zd , no ashmem-memfd compat support",
-              ashmem_size, buf_size);
+    // Make the minimum target SDK version match vendor API level 202604 to avoid breaking
+    // assumptions that older applications might make about the fd they allocate.
+    const int min_app_target_sdk_version = 37;
+    const int app_target_sdk_version = android_get_application_target_sdk_version();
+    if (app_target_sdk_version < min_app_target_sdk_version) {
+        if (debug_log) {
+            ALOGD("Not using memfd: application target SDK version %d < %d the minimum target SDK version required for memfd",
+                  app_target_sdk_version, min_app_target_sdk_version);
+        }
         return false;
     }
 
     if (debug_log) {
-        ALOGD("memfd: device has memfd support, using it");
+        ALOGD("memfd requirements satisfied: memfd_class capability supported, device vendor API level: %d, and application target SDK version: %d",
+              vendor_api_level, app_target_sdk_version);
     }
+
     return true;
 }
 
-bool has_memfd_support() {
-    static bool memfd_supported = __has_memfd_support();
-    return memfd_supported;
+bool use_memfd() {
+    static bool use_memfd = __use_memfd();
+    return use_memfd;
 }
 
 static std::string get_ashmem_device_path() {
@@ -124,10 +122,35 @@ static std::string get_ashmem_device_path() {
     return "/dev/ashmem" + boot_id;
 }
 
+static bool __init_ashmem_rdev() {
+    const std::string ashmem_device_path = get_ashmem_device_path();
+    if (ashmem_device_path.empty()) {
+        return false;
+    }
+
+    struct stat st;
+    if (TEMP_FAILURE_RETRY(stat(ashmem_device_path.c_str(), &st)) == -1) {
+        ALOGE("Unable to stat ashmem device: %m");
+        return false;
+    }
+    if (!S_ISCHR(st.st_mode)) {
+        ALOGE("ashmem device is not a character device");
+        errno = ENOTTY;
+        return false;
+    }
+
+    __ashmem_rdev = st.st_rdev;
+    return true;
+}
+
 int __ashmem_open() {
     static const std::string ashmem_device_path = get_ashmem_device_path();
 
     if (ashmem_device_path.empty()) {
+        return -1;
+    }
+
+    if (__ashmem_rdev == 0 && !__init_ashmem_rdev()) {
         return -1;
     }
 
@@ -137,34 +160,15 @@ int __ashmem_open() {
         return -1;
     }
 
-    struct stat st;
-    if (TEMP_FAILURE_RETRY(fstat(fd, &st)) == -1) {
-        ALOGE("Unable to fstat ashmem device: %m");
-        return -1;
-    }
-    if (!S_ISCHR(st.st_mode) || !st.st_rdev) {
-        ALOGE("ashmem device is not a character device");
-        errno = ENOTTY;
-        return -1;
-    }
-
-    __ashmem_rdev = st.st_rdev;
     return fd.release();
-}
-
-static void __init_ashmem_rdev() {
-    // If __ashmem_rdev hasn't been initialized yet,
-    // create an ashmem fd for that side effect.
-    // This shouldn't happen if all ashmem fds come from us,
-    // but we know that the libcutils code has been copy & pasted.
-    // (Chrome, for example, contains a copy of an old version.)
-    android::base::unique_fd fd(__ashmem_open());
 }
 
 /* Make sure file descriptor references ashmem, negative number means false */
 // TODO: return bool
 static int __ashmem_is_ashmem(int fd, bool fatal) {
-    if (__ashmem_rdev == 0) __init_ashmem_rdev();
+    if (__ashmem_rdev == 0 && !__init_ashmem_rdev()) {
+        return -1;
+    }
 
     struct stat st;
     if (fstat(fd, &st) == -1) return -1;
@@ -191,12 +195,26 @@ static int __ashmem_check_failure(int fd, int result) {
 }
 
 static bool is_memfd_fd(int fd) {
-    std::string fd_path = android::base::StringPrintf("/proc/self/fd/%d", fd);
-    std::string result;
-    if (!android::base::Readlink(fd_path, &result)) {
+    // b/498720726: Ensure that the memfd has the same restrictions on its size that an ashmem fd
+    // would. Otherwise, memfds that aren't sealed against size changes can be treated as valid
+    // ashmem fds. The size of the memory associated with those fds can then be changed while a
+    // process is using it, leading to time of check to time of use issues.
+    int seals = fcntl(fd, F_GET_SEALS);
+    if (seals == -1) {
+        // Avoid logspam by simply ignoring cases where we get an fd that does not support file
+        // seals (e.g. ashmem fds).
+        if (errno != EINVAL) {
+            ALOGE("is_memfd_fd(%d): F_GET_SEALS failed: %m", fd);
+        }
+
         return false;
     }
-    return result.starts_with("/memfd:");
+
+    if ((seals & (F_SEAL_GROW | F_SEAL_SHRINK)) != (F_SEAL_GROW | F_SEAL_SHRINK)) {
+        return false;
+    }
+
+    return true;
 }
 
 int ashmem_valid(int fd) {
@@ -207,7 +225,7 @@ int ashmem_valid(int fd) {
     return __ashmem_is_ashmem(fd, false) >= 0;
 }
 
-static int memfd_create_region(const char* name, size_t size) {
+int __memfd_create_region(const char* name, size_t size) {
     // This code needs to build on API levels before 30,
     // so we can't use the libc wrapper.
     android::base::unique_fd fd(syscall(__NR_memfd_create, name, MFD_CLOEXEC | MFD_ALLOW_SEALING));
@@ -234,6 +252,15 @@ static int memfd_create_region(const char* name, size_t size) {
     return fd.release();
 }
 
+int __ashmem_create_region(const char* name, size_t size) {
+    android::base::unique_fd fd(__ashmem_open());
+    if (!fd.ok() || TEMP_FAILURE_RETRY(ioctl(fd, ASHMEM_SET_NAME, name)) < 0 ||
+        TEMP_FAILURE_RETRY(ioctl(fd, ASHMEM_SET_SIZE, size)) < 0) {
+        return -1;
+    }
+    return fd.release();
+}
+
 /*
  * ashmem_create_region - creates a new ashmem region and returns the file
  * descriptor, or <0 on error
@@ -244,17 +271,8 @@ static int memfd_create_region(const char* name, size_t size) {
 int ashmem_create_region(const char* name, size_t size) {
     if (name == NULL) name = "none";
 
-    if (has_memfd_support()) {
-        return memfd_create_region(name, size);
-    }
-
-    android::base::unique_fd fd(__ashmem_open());
-    if (!fd.ok() ||
-        TEMP_FAILURE_RETRY(ioctl(fd, ASHMEM_SET_NAME, name)) < 0 ||
-        TEMP_FAILURE_RETRY(ioctl(fd, ASHMEM_SET_SIZE, size)) < 0) {
-        return -1;
-    }
-    return fd.release();
+    auto create_region = use_memfd() ? __memfd_create_region : __ashmem_create_region;
+    return create_region(name, size);
 }
 
 static int memfd_set_prot_region(int fd, int prot) {

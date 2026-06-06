@@ -37,8 +37,11 @@
 
 #include <memory>
 
+#include <android-base/stringprintf.h>
+
 #include "usb.h"
 
+using android::base::Error;
 
 /*
  * Internal helper functions and associated definitions.
@@ -72,10 +75,10 @@ class OsxUsbTransport : public UsbTransport {
         : handle_(std::move(handle)), ms_timeout_(ms_timeout) {}
     ~OsxUsbTransport() override;
 
-    ssize_t Read(void* data, size_t len) override;
-    ssize_t Write(const void* data, size_t len) override;
-    int Close() override;
-    int Reset() override;
+    Result<size_t> Read(void* data, size_t len) override;
+    Result<size_t> Write(const void* data, size_t len) override;
+    void Close() override;
+    void Reset() override;
 
   private:
     std::unique_ptr<usb_handle> handle_;
@@ -489,9 +492,8 @@ OsxUsbTransport::~OsxUsbTransport() {
     Close();
 }
 
-int OsxUsbTransport::Close() {
+void OsxUsbTransport::Close() {
     /* TODO: Something better here? */
-    return 0;
 }
 
 /*
@@ -502,12 +504,11 @@ int OsxUsbTransport::Close() {
   It seems that the kext com.apple.driver.usb.AppleUSBHostCompositeDevice
   always loads and claims ownership of the device and refuses to give it up.
 */
-int OsxUsbTransport::Reset() {
+void OsxUsbTransport::Reset() {
     ERR("USB reset is currently unsupported on osx\n");
-    return -1;
 }
 
-ssize_t OsxUsbTransport::Read(void* data, size_t len) {
+Result<size_t> OsxUsbTransport::Read(void* data, size_t len) {
     IOReturn result;
     UInt32 numBytes = len;
 
@@ -516,17 +517,15 @@ ssize_t OsxUsbTransport::Read(void* data, size_t len) {
     }
 
     if (handle_ == nullptr) {
-        return -1;
+        return Error() << "no handle";
     }
 
     if (handle_->interface == nullptr) {
-        ERR("usb_read interface was null\n");
-        return -1;
+        return Error() << "usb_read interface was null";
     }
 
     if (handle_->bulkIn == 0) {
-        ERR("bulkIn endpoint not assigned\n");
-        return -1;
+        return Error() << "bulkIn endpoint not assigned";
     }
 
     if (!ms_timeout_) {
@@ -539,15 +538,13 @@ ssize_t OsxUsbTransport::Read(void* data, size_t len) {
     }
 
     if (result == 0) {
-        return (int) numBytes;
-    } else {
-        ERR("usb_read failed with status %x\n", result);
+        return static_cast<size_t>(numBytes);
     }
 
-    return -1;
+    return Error() << android::base::StringPrintf("usb_read failed with status %x", result);
 }
 
-ssize_t OsxUsbTransport::Write(const void* data, size_t len) {
+Result<size_t> OsxUsbTransport::Write(const void* data, size_t len) {
     IOReturn result;
 
     if (len == 0) {
@@ -555,17 +552,15 @@ ssize_t OsxUsbTransport::Write(const void* data, size_t len) {
     }
 
     if (handle_ == NULL) {
-        return -1;
+        return Error() << "no handle";
     }
 
     if (handle_->interface == NULL) {
-        ERR("usb_write interface was null\n");
-        return -1;
+        return Error() << "usb_write interface was null";
     }
 
     if (handle_->bulkOut == 0) {
-        ERR("bulkOut endpoint not assigned\n");
-        return -1;
+        return Error() << "bulkOut endpoint not assigned";
     }
 
 #if 0
@@ -611,8 +606,7 @@ ssize_t OsxUsbTransport::Write(const void* data, size_t len) {
     #endif
 
     if (result != 0) {
-        ERR("usb_write failed with status %x\n", result);
-        return -1;
+        return Error() << android::base::StringPrintf("usb_write failed with status %x", result);
     }
 
     return len;

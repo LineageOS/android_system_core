@@ -1,0 +1,10 @@
+package: "com.android.init.flags"
+container: "system"
+
+flag {
+  name: "enable_init_event_timestamp"
+  namespace: "system_performance"
+  description: "Enables recording timestamp of `on <event>` in init for better boot time analysis"
+  bug: "430701171"
+  is_fixed_read_only: true
+}

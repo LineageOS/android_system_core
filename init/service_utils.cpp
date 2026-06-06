@@ -198,7 +198,7 @@ Result<Descriptor> SocketDescriptor::Create(const std::string& global_context) c
     const auto& socket_context = context.empty() ? global_context : context;
     auto result = CreateSocket(name, type | SOCK_CLOEXEC, passcred, listen, perm, uid, gid,
                                socket_context);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return result.error();
     }
 
@@ -226,7 +226,7 @@ Result<Descriptor> FileDescriptor::Create() const {
 Result<void> EnterNamespaces(const NamespaceInfo& info, const std::string& name,
                              std::optional<MountNamespace> override_mount_namespace) {
     for (const auto& [nstype, path] : info.namespaces_to_enter) {
-        if (auto result = EnterNamespace(nstype, path.c_str()); !result.ok()) {
+        if (auto result = EnterNamespace(nstype, path.c_str()); !result.has_value()) {
             return result;
         }
     }
@@ -234,7 +234,7 @@ Result<void> EnterNamespaces(const NamespaceInfo& info, const std::string& name,
 #if defined(__ANDROID__)
     if (override_mount_namespace.has_value()) {
         if (auto result = SwitchToMountNamespaceIfNeeded(override_mount_namespace.value());
-            !result.ok()) {
+            !result.has_value()) {
             return result;
         }
     }
@@ -245,14 +245,14 @@ Result<void> EnterNamespaces(const NamespaceInfo& info, const std::string& name,
         bool remount_sys =
                 std::any_of(info.namespaces_to_enter.begin(), info.namespaces_to_enter.end(),
                             [](const auto& entry) { return entry.first == CLONE_NEWNET; });
-        if (auto result = SetUpMountNamespace(remount_proc, remount_sys); !result.ok()) {
+        if (auto result = SetUpMountNamespace(remount_proc, remount_sys); !result.has_value()) {
             return result;
         }
     }
 
     if (info.flags & CLONE_NEWPID) {
         // This will fork again to run an init process inside the PID namespace.
-        if (auto result = SetUpPidNamespace(name.c_str()); !result.ok()) {
+        if (auto result = SetUpPidNamespace(name.c_str()); !result.has_value()) {
             return result;
         }
     }
@@ -296,7 +296,7 @@ Result<void> SetProcessAttributes(const ProcessAttributes& attr, InterprocessFif
             return ErrnoError() << "setgid failed";
         }
     }
-    if (setgroups(attr.supp_gids.size(), const_cast<gid_t*>(&attr.supp_gids[0])) != 0) {
+    if (setgroups(attr.supp_gids.size(), attr.supp_gids.data()) != 0) {
         return ErrnoError() << "setgroups failed";
     }
     if (attr.uid()) {

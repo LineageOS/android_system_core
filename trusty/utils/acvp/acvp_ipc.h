@@ -43,9 +43,9 @@ extern "C" {
  * Minimum length of the shared memory buffer
  *
  * This must be at least as long as the longest reply from the ACVP service
- * (currently the reply from getConfig()).
+ * (currently the reply for SLH-DSA in SLH-DSA-SHAKE-256f mode).
  */
-#define ACVP_MIN_SHARED_MEMORY 32768
+#define ACVP_MIN_SHARED_MEMORY 65536
 
 /**
  * acvp_req - Request for the Trusty ACVP app

@@ -310,8 +310,7 @@ runs the service.
   which must be equal or greater than 0.
 
 `memcg.swappiness <value>`
-> Sets the child's memory.swappiness to the specified value (only if memcg is mounted),
-  which must be equal or greater than 0.
+> (This action has been removed and is a no-op.)
 
 `namespace <pid|mnt>`
 > Enter a new PID or mount namespace when forking the service.
@@ -524,9 +523,11 @@ built-in triggers defined in init.cpp.
 
    1. `early-init` - The first in the sequence, triggered after cgroups has been configured
       but before ueventd's coldboot is complete.
-   2. `init` - Triggered after coldboot is complete.
-   3. `charger` - Triggered if `ro.bootmode == "charger"`.
-   4. `late-init` - Triggered if `ro.bootmode != "charger"`, or via healthd triggering a boot
+   2. `post-early-init` - Triggered after `early-init`. Generally used to wait for background
+      services started during `early-init` that must finish before entering the `init` phase.
+   3. `init` - Triggered after coldboot and `post-early-init` is complete.
+   4. `charger` - Triggered if `ro.bootmode == "charger"`.
+   5. `late-init` - Triggered if `ro.bootmode != "charger"`, or via healthd triggering a boot
       from charging mode.
 
 Remaining triggers are configured in `init.rc` and are not built-in. The default sequence for
@@ -550,9 +551,18 @@ Commands
 --------
 
 `bootchart [start|stop]`
-> Start/stop bootcharting. These are present in the default init.rc files,
-  but bootcharting is only active if the file /data/bootchart/enabled exists;
-  otherwise bootchart start/stop are no-ops.
+> Start/stop bootcharting. These are present in the default init.rc files.
+> Bootcharting is active only when one of the following is enabled:
+>
+> - early-init: add `androidboot.bootchart.enabled=1` to the kernel command line.
+>
+>   For example:
+>
+>   $ fastboot boot boot.img --cmdline="androidboot.bootchart.enabled=1"
+>
+> - post-fs-data: create the file `/data/bootchart/enabled`
+>
+> Otherwise bootchart start/stop are no-ops.
 
 `chmod <octal-mode> <path>`
 > Change file access permissions.
@@ -967,6 +977,11 @@ Init records some boot timing information in system properties.
 `ro.boottime.<service-name>`
 > Time after boot in ns (via the CLOCK\_BOOTTIME clock) that the service was
   first started.
+
+`ro.boottime.event.<event-name>`
+> (Needs `com.android.init.flags.enable_init_event_timestamp` to be enabled.)
+  Time after boot in ns (via the CLOCK\_BOOTTIME clock) when the first command
+  for `on <event-name>` began execution.
 
 
 Bootcharting
