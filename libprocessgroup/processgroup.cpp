@@ -377,9 +377,6 @@ void removeAllEmptyProcessGroups() {
     }
 }
 
-/**
- * Checks if a given UID belongs to an isolated process.
- */
 static bool isIsolatedUid(uid_t uid) {
     // Extract the base App ID by stripping away the user ID offset
     uid_t app_id = uid % AID_USER_OFFSET;
@@ -735,8 +732,8 @@ int killProcessGroupOnce(uid_t uid, pid_t initialPid, int signal) {
     return KillProcessGroup(uid, initialPid, signal, false, true);
 }
 
-static int createProcessGroupInternal(uid_t uid, pid_t initialPid, std::string cgroup,
-                                      bool activate_controllers) {
+static int createProcessGroupInternal(uid_t uid, uid_t actual_uid, pid_t initialPid,
+                                      std::string cgroup, bool activate_controllers) {
     auto uid_path = BuildCgroupUidDirPath(cgroup.c_str(), uid, activate_controllers);
 
     struct stat cgroup_stat;
@@ -766,7 +763,7 @@ static int createProcessGroupInternal(uid_t uid, pid_t initialPid, std::string c
 
     auto uid_pid_path = NewCgroupForProcess(cgroup.c_str(), uid, initialPid, activate_controllers);
 
-    if (!MkdirAndChown(uid_pid_path, cgroup_mode, cgroup_uid, cgroup_gid, uid)) {
+    if (!MkdirAndChown(uid_pid_path, cgroup_mode, cgroup_uid, cgroup_gid, actual_uid)) {
         PLOG(ERROR) << "Failed to make and chown " << uid_pid_path;
         return -errno;
     }
@@ -781,9 +778,13 @@ static int createProcessGroupInternal(uid_t uid, pid_t initialPid, std::string c
     return ret;
 }
 
-int createProcessGroup(uid_t uid, pid_t initialPid, bool memControl) {
+int createProcessGroup(uid_t uid, uid_t actual_uid, pid_t initialPid, bool memControl) {
     if (uid < 0) {
         LOG(ERROR) << __func__ << ": invalid UID " << uid;
+        return -EINVAL;
+    }
+    if (actual_uid < 0) {
+        LOG(ERROR) << __func__ << ": invalid actual UID " << actual_uid;
         return -EINVAL;
     }
     if (initialPid <= 0) {
@@ -801,7 +802,7 @@ int createProcessGroup(uid_t uid, pid_t initialPid, bool memControl) {
         // Note by bvanassche: passing 'false' as fourth argument below implies that the v1
         // hierarchy is used. It is not clear to me whether the above conditions guarantee that the
         // v1 hierarchy is used.
-        int ret = createProcessGroupInternal(uid, initialPid, memcg_apps_path, false);
+        int ret = createProcessGroupInternal(uid, actual_uid, initialPid, memcg_apps_path, false);
         if (ret != 0) {
             return ret;
         }
@@ -809,7 +810,11 @@ int createProcessGroup(uid_t uid, pid_t initialPid, bool memControl) {
 
     std::string cgroup;
     CgroupGetControllerPath(CGROUPV2_HIERARCHY_NAME, &cgroup);
-    return createProcessGroupInternal(uid, initialPid, cgroup, true);
+    return createProcessGroupInternal(uid, actual_uid, initialPid, cgroup, true);
+}
+
+int createProcessGroup(uid_t uid, pid_t initialPid, bool memControl) {
+    return createProcessGroup(uid, uid, initialPid, memControl);
 }
 
 int createCGroupForCloneInto(uid_t uid, pid_t zygote_pid, uint64_t start_seq) {
