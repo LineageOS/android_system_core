@@ -1984,6 +1984,10 @@ unique_fd ZipImageSource::OpenFile(const std::string& name) const {
     return UnzipToFile(zip_, name.c_str());
 }
 
+ZipImageSource::~ZipImageSource() {
+    CloseArchive(zip_);
+}
+
 static void do_update(const char* filename, FlashingPlan* fp) {
     ZipArchiveHandle zip;
     int error = OpenArchive(filename, &zip);
@@ -1993,8 +1997,6 @@ static void do_update(const char* filename, FlashingPlan* fp) {
     fp->source.reset(new ZipImageSource(zip));
     FlashAllTool tool(fp);
     tool.Flash();
-
-    CloseArchive(zip);
 }
 
 bool LocalImageSource::ReadFile(const std::string& name, std::vector<char>* out) const {
