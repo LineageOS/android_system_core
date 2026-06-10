@@ -51,6 +51,11 @@ bool SetTaskProfiles(pid_t tid, std::span<const std::string_view> profiles,
 bool SetProcessProfiles(uid_t uid, pid_t pid, std::span<const std::string_view> profiles);
 #endif
 
+// Open a dir file descriptor for this uid and store in a static variable for the calling process.
+// This must be called exactly once, and must be called before CgroupGetAttributePathFileDescriptor
+// is called to retrieve the file descriptor.
+void CgroupOpenAttributePathForUser(uid_t uid);
+int CgroupGetAttributePathFileDescriptor(void);
 
 #ifndef __ANDROID_VNDK__
 
