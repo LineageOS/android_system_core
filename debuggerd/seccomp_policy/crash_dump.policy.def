@@ -104,3 +104,10 @@ getgid32: 1
 getegid32: 1
 getgroups32: 1
 #endif
+
+// Needed to gather the information about error message from Scudo about MTE.
+#if defined(__aarch64__)
+clone: 1
+setitimer: 1
+wait4: 1
+#endif

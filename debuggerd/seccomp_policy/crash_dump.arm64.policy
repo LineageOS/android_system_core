@@ -45,3 +45,6 @@ geteuid: 1
 getgid: 1
 getegid: 1
 getgroups: 1
+clone: 1
+setitimer: 1
+wait4: 1

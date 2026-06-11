@@ -47,6 +47,8 @@
 #include <android-base/thread_annotations.h>
 #include <android-base/unique_fd.h>
 #include <async_safe/log.h>
+#include <bionic/malloc.h>
+#include <bionic/mte.h>
 #include <bionic/reserved_signals.h>
 
 #include <libdebuggerd/utility.h>
@@ -233,7 +235,8 @@ class ErrnoRestorer {
 };
 
 extern "C" void* android_fdsan_get_fd_table();
-extern "C" void debuggerd_fallback_handler(siginfo_t*, ucontext_t*, const debugger_process_info*);
+extern "C" void debuggerd_fallback_handler(siginfo_t*, ucontext_t*, const debugger_process_info*,
+                                           const android_mallopt_fault_info_t* fault_info);
 
 static debuggerd_callbacks_t g_callbacks;
 
@@ -417,7 +420,72 @@ struct debugger_thread_info {
   siginfo_t* siginfo;
   void* ucontext;
   debugger_process_info process_info;
+  android_mallopt_fault_info_t* fault_info;
 };
+
+static android_mallopt_fault_info_t* get_fault_info(siginfo_t* siginfo,
+                                                    bool (*android_mallopt_func)(int, void*,
+                                                                                 size_t)) {
+  if (android_mallopt_func == nullptr || !mte_enabled() || !signal_has_si_addr(siginfo)) {
+    return nullptr;
+  }
+
+  void* shared_map = mmap(nullptr, sizeof(android_mallopt_fault_info_t), PROT_READ | PROT_WRITE,
+                          MAP_ANONYMOUS | MAP_SHARED, -1, 0);
+  if (shared_map == MAP_FAILED) {
+    return nullptr;
+  }
+  android_mallopt_fault_info_t* fault_info =
+      reinterpret_cast<android_mallopt_fault_info_t*>(shared_map);
+
+  // Fork a child to make the android_mallopt call since there is a possibility
+  // it might crash or deadlock in the call if memory is corrupted.
+  pid_t pid = _Fork();
+  if (pid == -1) {
+    async_safe_format_log(ANDROID_LOG_ERROR, "libc",
+                          "Failed to fork to acquire error report data: %s", strerror(errno));
+    return nullptr;
+  }
+  if (pid == 0) {
+    fault_info->fault_address = reinterpret_cast<uintptr_t>(siginfo->si_addr);
+    // This should be very fast, so only give it two seconds to finish in
+    // case of some kind of deadlock or other issue.
+    alarm(2);
+    android_mallopt_func(M_GET_FAULT_INFORMATION, fault_info, sizeof(*fault_info));
+    _exit(0);
+  }
+
+  int status;
+  pid_t wait_pid = TEMP_FAILURE_RETRY(waitpid(pid, &status, 0));
+  if (wait_pid != pid) {
+    async_safe_format_log(ANDROID_LOG_ERROR, "libc", "%s: waitpid failed: %s", __func__,
+                          strerror(errno));
+  } else if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
+    async_safe_format_log(ANDROID_LOG_ERROR, "libc", "%s: fork exit status: %d", __func__,
+                          WEXITSTATUS(status));
+  } else if (WIFSIGNALED(status)) {
+    async_safe_format_log(ANDROID_LOG_ERROR, "libc", "%s: fork died on signal: %d", __func__,
+                          WTERMSIG(status));
+  } else if (WIFSTOPPED(status)) {
+    async_safe_format_log(ANDROID_LOG_ERROR, "libc", "%s: fork died on signal: %d", __func__,
+                          WSTOPSIG(status));
+  }
+
+  if (fault_info->reports[0].type == android_mallopt_error_report_t::NONE) {
+    // There are no reports, no need to pass this around.
+    munmap(shared_map, sizeof(*fault_info));
+    return nullptr;
+  }
+  return fault_info;
+}
+
+static void free_fault_info(android_mallopt_fault_info_t* fault_info) {
+  if (fault_info == nullptr) {
+    return;
+  }
+
+  munmap(fault_info, sizeof(*fault_info));
+}
 
 // Logging and contacting debuggerd requires free file descriptors, which we might not have.
 // Work around this by spawning a "thread" that shares its parent's address space, but not its file
@@ -467,15 +535,13 @@ static int debuggerd_dispatch_pseudothread(void* arg) {
     fatal_errno("failed to create pipe");
   }
 
-  // The crash data is sent in four parts:
+  // Crash data sent (static executables only send the first five parts):
   //   part 1: uint32_t (version number)
   //   part 2: siginfo_t
   //   part 3: ucontext_t
-  // Static executable crash:
   //   part 4: uintptr_t (abort message pointer)
   // Dynamic executable crash:
-  //   part 4: debugger_process_info
-  //     where debugger_process_info starts with uintptr_t abort_msg
+  //   part 5: CrashInfoDataDynamic
 
   // Verify that the CrashInfo structure is aligned such that there is no space
   // between the fields since the parts are sent without space and read directly
@@ -489,59 +555,53 @@ static int debuggerd_dispatch_pseudothread(void* arg) {
                 offsetof(CrashInfo, c.abort_msg_address));
 
   uint32_t version;
+  uintptr_t abort_msg = reinterpret_cast<uintptr_t>(thread_info->process_info.abort_msg);
   // ucontext_t is absurdly large on AArch64, so piece it together manually with writev.
-  struct iovec iovs[4] = {
+  struct iovec iovs[5] = {
       {.iov_base = &version, .iov_len = sizeof(version)},
       {.iov_base = thread_info->siginfo, .iov_len = sizeof(siginfo_t)},
       {.iov_base = thread_info->ucontext, .iov_len = sizeof(ucontext_t)},
+      {.iov_base = &abort_msg, .iov_len = sizeof(abort_msg)},
   };
-  constexpr size_t kCurrentCrashInfoSize = sizeof(version) + sizeof(siginfo_t) + sizeof(ucontext_t);
-
+  constexpr size_t kCurrentCrashInfoSize =
+      sizeof(version) + sizeof(siginfo_t) + sizeof(ucontext_t) + sizeof(abort_msg);
+  int num_iovs = 4;
   ssize_t expected;
-  if (thread_info->process_info.fdsan_table) {
+  CrashInfoDataDynamic dynamic_info = {};
+  if (thread_info->process_info.fdsan_table == 0) {
+    // Static executable version, only the bare minimum to create a tombstone.
+    version = 1;
+    expected = sizeof(CrashInfoDataCommon);
+    static_assert(sizeof(CrashInfoDataCommon) == kCurrentCrashInfoSize,
+                  "Wire protocol structs do not match the data sent.");
+  } else {
     // Dynamic executables always use version 4. There is no need to increment the version number if
     // the format changes, because the sender (linker) and receiver (crash_dump) are version locked.
     version = 4;
     expected = sizeof(CrashInfo);
-
-    static_assert(sizeof(CrashInfo) == kCurrentCrashInfoSize + sizeof(thread_info->process_info),
-                  "Wire protocol structs do not match the data sent.");
-#define ASSERT_SAME_OFFSET(MEMBER1, MEMBER2)                                          \
-  static_assert(offsetof(CrashInfo, MEMBER1) ==                                       \
-                    kCurrentCrashInfoSize + offsetof(debugger_process_info, MEMBER2), \
-                "Wire protocol offset does not match data sent: " #MEMBER1);
-    static_assert(offsetof(debugger_process_info, abort_msg) == 0,
-                  "abort_msg must be the first element in debugger_process_info");
-    ASSERT_SAME_OFFSET(d.fdsan_table_address, fdsan_table);
-    ASSERT_SAME_OFFSET(d.gwp_asan_state, gwp_asan_state);
-    ASSERT_SAME_OFFSET(d.gwp_asan_metadata, gwp_asan_metadata);
-    ASSERT_SAME_OFFSET(d.scudo_stack_depot, scudo_stack_depot);
-    ASSERT_SAME_OFFSET(d.scudo_region_info, scudo_region_info);
-    ASSERT_SAME_OFFSET(d.scudo_ring_buffer, scudo_ring_buffer);
-    ASSERT_SAME_OFFSET(d.scudo_ring_buffer_size, scudo_ring_buffer_size);
-    ASSERT_SAME_OFFSET(d.scudo_stack_depot_size, scudo_stack_depot_size);
-    ASSERT_SAME_OFFSET(d.recoverable_crash, recoverable_crash);
-    ASSERT_SAME_OFFSET(d.crash_detail_page, crash_detail_page);
-#undef ASSERT_SAME_OFFSET
-
-    iovs[3] = {.iov_base = &thread_info->process_info,
-               .iov_len = sizeof(thread_info->process_info)};
-  } else {
-    // Static executables always use version 1.
-    version = 1;
-    expected = sizeof(CrashInfoDataCommon);
-
-    static_assert(sizeof(CrashInfoDataCommon) == kCurrentCrashInfoSize + sizeof(uintptr_t),
+    static_assert(sizeof(CrashInfo) == kCurrentCrashInfoSize + sizeof(dynamic_info),
                   "Wire protocol structs do not match the data sent.");
 
-    iovs[3] = {.iov_base = &thread_info->process_info.abort_msg, .iov_len = sizeof(uintptr_t)};
+    dynamic_info.fdsan_table_address =
+        reinterpret_cast<uintptr_t>(thread_info->process_info.fdsan_table);
+    dynamic_info.gwp_asan_state =
+        reinterpret_cast<uintptr_t>(thread_info->process_info.gwp_asan_state);
+    dynamic_info.gwp_asan_metadata =
+        reinterpret_cast<uintptr_t>(thread_info->process_info.gwp_asan_metadata);
+    dynamic_info.crash_detail_page =
+        reinterpret_cast<uintptr_t>(thread_info->process_info.crash_detail_page);
+    dynamic_info.recoverable_crash = thread_info->process_info.recoverable_crash;
+    if (thread_info->fault_info != nullptr) {
+      memcpy(dynamic_info.reports, thread_info->fault_info->reports, sizeof(dynamic_info.reports));
+    }
+    iovs[num_iovs++] = {.iov_base = &dynamic_info, .iov_len = sizeof(dynamic_info)};
   }
   errno = 0;
   if (fcntl(output_write.get(), F_SETPIPE_SZ, expected) < static_cast<int>(expected)) {
     fatal_errno("failed to set pipe buffer size");
   }
 
-  ssize_t rc = TEMP_FAILURE_RETRY(writev(output_write.get(), iovs, arraysize(iovs)));
+  ssize_t rc = TEMP_FAILURE_RETRY(writev(output_write.get(), iovs, num_iovs));
   if (rc == -1) {
     fatal_errno("failed to write crash info");
   } else if (rc != expected) {
@@ -635,6 +695,8 @@ static int debuggerd_dispatch_pseudothread(void* arg) {
       TEMP_FAILURE_RETRY(read(input_read, &buf, sizeof(buf)));
     }
   }
+
+  free_fault_info(thread_info->fault_info);
 
   return success ? 0 : 1;
 }
@@ -785,7 +847,10 @@ static void debuggerd_signal_handler(int signal_number, siginfo_t* info,
     // This check might be racy if another thread sets NO_NEW_PRIVS, but this should be unlikely,
     // you can only set NO_NEW_PRIVS to 1, and the effect should be at worst a single missing
     // ANR trace.
-    debuggerd_fallback_handler(info, ucontext, &process_info);
+
+    auto fault_info = get_fault_info(info, process_info.android_mallopt_func);
+    debuggerd_fallback_handler(info, ucontext, &process_info, fault_info);
+    free_fault_info(fault_info);
     if (no_new_privs && recoverable_gwp_asan_crash) {
       gwp_asan_callbacks.debuggerd_gwp_asan_post_crash_report(info->si_addr);
       return;
@@ -816,6 +881,9 @@ static void debuggerd_signal_handler(int signal_number, siginfo_t* info,
       .ucontext = context,
       .process_info = process_info,
   };
+
+  // Gather information about the crash from scudo if necessary.
+  thread_info.fault_info = get_fault_info(info, process_info.android_mallopt_func);
 
   // Set PR_SET_DUMPABLE to 1, so that crash_dump can ptrace us.
   int orig_dumpable = prctl(PR_GET_DUMPABLE);

@@ -27,6 +27,7 @@
 #include <unordered_map>
 
 #include <android-base/unique_fd.h>
+#include <bionic/malloc.h>
 
 #include "open_files_list.h"
 #include "tombstone.pb.h"
@@ -63,7 +64,8 @@ void engrave_tombstone(android::base::unique_fd output_fd, android::base::unique
 
 void engrave_tombstone_ucontext(int tombstone_fd, int proto_fd,
                                 const debugger_process_info* process_info, siginfo_t* siginfo,
-                                ucontext_t* ucontext);
+                                ucontext_t* ucontext,
+                                const android_mallopt_fault_info_t* fault_info);
 
 void engrave_tombstone_proto(Tombstone* tombstone, unwindstack::AndroidUnwinder* unwinder,
                              const std::unordered_map<uint64_t, std::string>& vmflags,
