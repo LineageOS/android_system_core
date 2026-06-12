@@ -24,7 +24,7 @@
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/properties.h>
-#include <android-base/stringprintf.h>
+#include <android-base/strings.h>
 #include <json/reader.h>
 #include <json/value.h>
 
@@ -36,7 +36,6 @@ namespace {
 
 constexpr const char* CGROUPS_DESC_FILE = "/etc/cgroups.json";
 constexpr const char* CGROUPS_DESC_VENDOR_FILE = "/vendor/etc/cgroups.json";
-constexpr const char* TEMPLATE_CGROUPS_DESC_API_FILE = "/etc/task_profiles/cgroups_%u.json";
 
 // This should match the publicly declared value in processgroup.h,
 // but we don't want this library to depend on libprocessgroup.
@@ -156,7 +155,8 @@ bool ReadDescriptors(CgroupDescriptorMap* descriptors) {
     unsigned int api_level = GetUintProperty<unsigned int>("ro.product.first_api_level", 0);
     if (api_level > 0) {
         std::string api_cgroups_path =
-                android::base::StringPrintf(TEMPLATE_CGROUPS_DESC_API_FILE, api_level);
+                android::base::StrCat("/etc/task_profiles/cgroups_",
+                                      std::to_string(api_level), ".json");
         if (!access(api_cgroups_path.c_str(), F_OK) || errno != ENOENT) {
             if (!ReadDescriptorsFromFile(api_cgroups_path, descriptors)) {
                 return false;

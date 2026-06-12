@@ -24,12 +24,12 @@
 
 #include <android-base/file.h>
 #include <android-base/logging.h>
-#include <android-base/stringprintf.h>
+#include <android-base/strings.h>
 #include <cgroup_map.h>
 #include <processgroup/processgroup.h>
 #include <processgroup/util.h>
 
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::WriteStringToFile;
 
 static constexpr const char* CGROUP_PROCS_FILE = "/cgroup.procs";
@@ -90,7 +90,7 @@ std::string CgroupControllerWrapper::GetProcsFilePath(const std::string& rel_pat
 }
 
 bool CgroupControllerWrapper::GetTaskGroup(pid_t tid, std::string* group) const {
-    std::string file_name = StringPrintf("/proc/%d/cgroup", tid);
+    std::string file_name = StrCat("/proc/", std::to_string(tid), "/cgroup");
     std::string content;
     if (!android::base::ReadFileToString(file_name, &content)) {
         PLOG(ERROR) << "Failed to read " << file_name;
@@ -108,7 +108,7 @@ bool CgroupControllerWrapper::GetTaskGroup(pid_t tid, std::string* group) const 
     if (version() == 2) {
         cg_tag = "0::";
     } else {
-        cg_tag = StringPrintf(":%s:", name());
+        cg_tag = StrCat(":", name(), ":");
     }
     size_t start_pos = content.find(cg_tag);
     if (start_pos == std::string::npos) {

@@ -35,7 +35,6 @@
 #include <android-base/logging.h>
 #include <android-base/parseint.h>
 #include <android-base/properties.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <android-base/threads.h>
 
@@ -47,7 +46,7 @@
 
 using android::base::GetThreadId;
 using android::base::GetUintProperty;
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::StringReplace;
 using android::base::unique_fd;
 using android::base::WriteStringToFile;
@@ -56,8 +55,6 @@ static constexpr const char* TASK_PROFILE_DB_FILE = "/etc/task_profiles.json";
 static constexpr const char* TASK_PROFILE_DB_VENDOR_FILE = "/vendor/etc/task_profiles.json";
 static constexpr const char* TASK_PROFILE_DB_SYSTEM_EXT_FILE = "/system_ext/etc/task_profiles.json";
 
-static constexpr const char* TEMPLATE_TASK_PROFILE_API_FILE =
-        "/etc/task_profiles/task_profiles_%u.json";
 namespace {
 
 class FdCacheHelper {
@@ -144,20 +141,20 @@ static bool isSystemApp(uid_t uid) {
     return uid < AID_APP_START;
 }
 
-std::string BuildCgroupUidDirPath(const char* root_cgroup_path, uid_t uid, bool v2_path) {
+std::string BuildCgroupUidDirPath(std::string_view root_cgroup_path, uid_t uid, bool v2_path) {
     if (v2_path) {
         if (isSystemApp(uid))
-            return StringPrintf("%s/system/uid_%u", root_cgroup_path, uid);
+            return StrCat(root_cgroup_path, "/system/uid_", std::to_string(uid));
         else
-            return StringPrintf("%s/apps/uid_%u", root_cgroup_path, uid);
+            return StrCat(root_cgroup_path, "/apps/uid_", std::to_string(uid));
     }
-    return StringPrintf("%s/uid_%u", root_cgroup_path, uid);
+    return StrCat(root_cgroup_path, "/uid_", std::to_string(uid));
 }
 
-std::string GetCgroupPath(const char* root_cgroup_path, uid_t uid, pid_t pid, bool v2_path) {
+std::string GetCgroupPath(std::string_view root_cgroup_path, uid_t uid, pid_t pid, bool v2_path) {
     const std::filesystem::path uid_path = BuildCgroupUidDirPath(root_cgroup_path, uid, v2_path);
     const std::filesystem::path constructed_cgroup_path =
-            StringPrintf("%s/pid_%d", uid_path.c_str(), pid);
+            StrCat(uid_path.string(), "/pid_", std::to_string(pid));
 
     std::error_code ec;
     bool constructed_path_exists = std::filesystem::exists(constructed_cgroup_path, ec);
@@ -192,19 +189,21 @@ std::string GetCgroupPath(const char* root_cgroup_path, uid_t uid, pid_t pid, bo
     }
 }
 
-std::string NewCgroupForCloneInto(const char* root_cgroup_path, uid_t uid, pid_t zygote_pid,
+std::string NewCgroupForCloneInto(std::string_view root_cgroup_path, uid_t uid, pid_t zygote_pid,
                                   uint64_t start_seq) {
     const std::string uid_path = BuildCgroupUidDirPath(root_cgroup_path, uid, true);
-    return JoinPathForCloneInto(uid_path.c_str(), zygote_pid, start_seq);
+    return JoinPathForCloneInto(uid_path, zygote_pid, start_seq);
 }
 
-std::string NewCgroupForProcess(const char* root_cgroup_path, uid_t uid, pid_t pid, bool v2_path) {
+std::string NewCgroupForProcess(std::string_view root_cgroup_path, uid_t uid, pid_t pid,
+                                bool v2_path) {
     const std::string uid_path = BuildCgroupUidDirPath(root_cgroup_path, uid, v2_path);
-    return StringPrintf("%s/pid_%d", uid_path.c_str(), pid);
+    return StrCat(uid_path, "/pid_", std::to_string(pid));
 }
 
-std::string JoinPathForCloneInto(const char* uid_path, pid_t zygote_pid, uint64_t start_seq) {
-    return StringPrintf("%s/%d-%" PRIu64 "x", uid_path, zygote_pid, start_seq);
+std::string JoinPathForCloneInto(std::string_view uid_path, pid_t zygote_pid, uint64_t start_seq) {
+    return StrCat(uid_path, "/", std::to_string(zygote_pid), "-",
+                  std::to_string(start_seq));
 }
 
 bool ProfileAttribute::GetPathForProcess(uid_t uid, pid_t pid, std::string* path) const {
@@ -227,10 +226,9 @@ bool ProfileAttribute::GetPathForTask(pid_t tid, std::string* path) const {
     }
 
     if (subgroup.empty()) {
-        *path = StringPrintf("%s/%s", controller()->path(), file_name().c_str());
+        *path = StrCat(controller()->path(), "/", file_name());
     } else {
-        *path = StringPrintf("%s/%s/%s", controller()->path(), subgroup.c_str(),
-                             file_name().c_str());
+        *path = StrCat(controller()->path(), "/", subgroup, "/", file_name());
     }
     return true;
 }
@@ -247,7 +245,7 @@ bool ProfileAttribute::GetPathForUID(uid_t uid, std::string* path) const {
 }
 
 bool SetTimerSlackAction::ExecuteForTask(pid_t tid) const {
-    const auto file = StringPrintf("/proc/%d/timerslack_ns", tid);
+    const auto file = StrCat("/proc/", std::to_string(tid), "/timerslack_ns");
     if (!WriteStringToFile(std::to_string(slack_), file)) {
         if (errno == ENOENT) {
             // This happens when process is already dead
@@ -612,7 +610,7 @@ bool WriteFileAction::ExecuteForProcess(uid_t uid, pid_t pid) const {
         return WriteValueToFile(value_, ProfileAction::RCT_PROCESS, uid, pid, logfailures_);
     }
 
-    std::string proc_path = android::base::StringPrintf("/proc/%d/task", pid);
+    std::string proc_path = android::base::StrCat("/proc/", std::to_string(pid), "/task");
     std::unique_ptr<DIR, decltype(&closedir)> d(opendir(proc_path.c_str()), closedir);
     if (!d) {
       return false;
@@ -775,18 +773,18 @@ bool CompactMemcgAction::Execute(const std::string& memory_current_path,
 
 bool CompactMemcgAction::ExecuteForUID(uid_t uid) const {
     const std::string memory_current_path =
-            BuildCgroupUidDirPath(cgroup_v2_root_path_.c_str(), uid, true) + MEMORY_CURRENT_FILE;
+            BuildCgroupUidDirPath(cgroup_v2_root_path_, uid, true) + MEMORY_CURRENT_FILE;
     const std::string memory_reclaim_path =
-            BuildCgroupUidDirPath(cgroup_v2_root_path_.c_str(), uid, true) + MEMORY_RECLAIM_FILE;
+            BuildCgroupUidDirPath(cgroup_v2_root_path_, uid, true) + MEMORY_RECLAIM_FILE;
 
     return Execute(memory_current_path, memory_reclaim_path);
 }
 
 bool CompactMemcgAction::ExecuteForProcess(uid_t uid, pid_t pid) const {
     const std::string memory_current_path =
-            GetCgroupPath(cgroup_v2_root_path_.c_str(), uid, pid, true) + MEMORY_CURRENT_FILE;
+            GetCgroupPath(cgroup_v2_root_path_, uid, pid, true) + MEMORY_CURRENT_FILE;
     const std::string memory_reclaim_path =
-            GetCgroupPath(cgroup_v2_root_path_.c_str(), uid, pid, true) + MEMORY_RECLAIM_FILE;
+            GetCgroupPath(cgroup_v2_root_path_, uid, pid, true) + MEMORY_RECLAIM_FILE;
 
     return Execute(memory_current_path, memory_reclaim_path);
 }
@@ -806,7 +804,7 @@ bool CompactMemcgAction::IsValid(const std::string& memory_reclaim_path) const {
 // Ensure memcgs are activated all the way down to UID cgroups
 bool CompactMemcgAction::IsValidForUID(uid_t uid) const {
     const std::string memory_reclaim_path =
-            BuildCgroupUidDirPath(cgroup_v2_root_path_.c_str(), uid, true) + MEMORY_RECLAIM_FILE;
+            BuildCgroupUidDirPath(cgroup_v2_root_path_, uid, true) + MEMORY_RECLAIM_FILE;
 
     return IsValid(memory_reclaim_path);
 }
@@ -814,7 +812,7 @@ bool CompactMemcgAction::IsValidForUID(uid_t uid) const {
 // Ensure memcgs are activated all the way down to PID cgroups
 bool CompactMemcgAction::IsValidForProcess(uid_t uid, pid_t pid) const {
     const std::string memory_reclaim_path =
-            GetCgroupPath(cgroup_v2_root_path_.c_str(), uid, pid, true) + MEMORY_RECLAIM_FILE;
+            GetCgroupPath(cgroup_v2_root_path_, uid, pid, true) + MEMORY_RECLAIM_FILE;
 
     return IsValid(memory_reclaim_path);
 }
@@ -962,7 +960,8 @@ TaskProfiles::TaskProfiles() {
     unsigned int api_level = GetUintProperty<unsigned int>("ro.product.first_api_level", 0);
     if (api_level > 0) {
         std::string api_profiles_path =
-                android::base::StringPrintf(TEMPLATE_TASK_PROFILE_API_FILE, api_level);
+                android::base::StrCat("/etc/task_profiles/task_profiles_",
+                                      std::to_string(api_level), ".json");
         if (!access(api_profiles_path.c_str(), F_OK) || errno != ENOENT) {
             if (!Load(CgroupMap::GetInstance(), api_profiles_path)) {
                 LOG(ERROR) << "Loading " << api_profiles_path << " for [" << getpid() << "] failed";
