@@ -191,6 +191,31 @@ bool CgroupGetAttributePathForUser(std::string_view attr_name, uid_t uid, std::s
     return true;
 }
 
+static int sPackageDirFD = -1;
+
+int CgroupGetAttributePathFileDescriptor(void) {
+    return sPackageDirFD;
+}
+
+void CgroupOpenAttributePathForUser(uid_t uid) {
+    // Close previous FD if it was already set (unexpected, but safe)
+    if (sPackageDirFD >= 0) close(sPackageDirFD);
+
+    std::string cgroup_path;
+    CgroupGetControllerPath(CGROUPV2_HIERARCHY_NAME, &cgroup_path);
+
+    std::string cgroup_uid_path;
+    cgroup_uid_path = BuildCgroupUidDirPath(cgroup_path.c_str(), uid, true);
+
+    int fd = open(cgroup_uid_path.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_PATH);
+    if (fd < 0) {
+        PLOG(ERROR) << "Unable to obtain fd to uid package dir " << uid;
+        return;
+    }
+
+    sPackageDirFD = fd;
+}
+
 bool UsePerAppMemcg() {
     bool low_ram_device = GetBoolProperty("ro.config.low_ram", false);
     return GetBoolProperty("ro.config.per_app_memcg", low_ram_device);

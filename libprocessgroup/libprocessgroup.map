@@ -5,6 +5,8 @@ LIBPROCESSGROUP_1 {
     _Z18createProcessGroupjjib; # platform-only
     _Z24createCGroupForCloneIntojim; # platform-only
     _Z29CgroupGetAttributePathForUserNSt3__117basic_string_viewIcNS_11char_traitsIcEEEEjRNS_12basic_stringIcS2_NS_9allocatorIcEEEE; # platform-only
+    _Z30CgroupOpenAttributePathForUserj; # platform-only
+    _Z36CgroupGetAttributePathFileDescriptorv; # platform-only
 
   # Export all other symbols, since they've already been exposed to mainline modules, and vendor
   # code with stability guarantees. :'(
