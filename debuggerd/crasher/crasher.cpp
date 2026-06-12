@@ -460,6 +460,8 @@ noinline int do_action(const char* arg) {
 
 }  // extern "C"
 
+extern "C" bool android_mallopt(int, void*, size_t);
+
 int main(int argc, char** argv) {
 #if defined(STATIC_CRASHER)
     debuggerd_callbacks_t callbacks = {
@@ -473,6 +475,7 @@ int main(int argc, char** argv) {
         memcpy(msg.msg, "dummy abort message", strlen("dummy abort message"));
         return debugger_process_info{
             .abort_msg = reinterpret_cast<void*>(&msg),
+            .android_mallopt_func = android_mallopt,
         };
       },
       .post_dump = nullptr

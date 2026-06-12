@@ -42,13 +42,9 @@ struct __attribute__((packed)) debugger_process_info {
   void* fdsan_table;
   const gwp_asan::AllocatorState* gwp_asan_state;
   const gwp_asan::AllocationMetadata* gwp_asan_metadata;
-  const char* scudo_stack_depot;
-  const char* scudo_region_info;
-  const char* scudo_ring_buffer;
-  size_t scudo_ring_buffer_size;
-  size_t scudo_stack_depot_size;
-  bool recoverable_crash;
   struct crash_detail_page_t* crash_detail_page;
+  bool recoverable_crash;
+  bool (*android_mallopt_func)(int, void*, size_t);
 };
 
 // GWP-ASan calbacks to support the recoverable mode. Separate from the

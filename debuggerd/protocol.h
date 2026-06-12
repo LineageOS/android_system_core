@@ -21,6 +21,8 @@
 #include <sys/ucontext.h>
 #include <unistd.h>
 
+#include <bionic/malloc.h>
+
 #include "dump_type.h"
 
 // Sockets in the ANDROID_SOCKET_NAMESPACE_RESERVED namespace.
@@ -93,18 +95,14 @@ struct __attribute__((__packed__)) CrashInfoDataDynamic {
   uintptr_t fdsan_table_address;
   uintptr_t gwp_asan_state;
   uintptr_t gwp_asan_metadata;
-  uintptr_t scudo_stack_depot;
-  uintptr_t scudo_region_info;
-  uintptr_t scudo_ring_buffer;
-  size_t scudo_ring_buffer_size;
-  size_t scudo_stack_depot_size;
-  bool recoverable_crash;
   uintptr_t crash_detail_page;
+  bool recoverable_crash;
+  android_mallopt_error_report_t reports[3];
 };
 
 struct __attribute__((__packed__)) CrashInfo {
   // Present in both static executable and dynamic executable crashes.
   CrashInfoDataCommon c;
-  // Present in only dynamic exectuable crashes.
+  // Present in only dynamic executable crashes.
   CrashInfoDataDynamic d;
 };
