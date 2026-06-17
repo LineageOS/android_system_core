@@ -406,12 +406,14 @@ static bool MkdirAndChown(const std::string& path, mode_t mode, uid_t uid, gid_t
 
     LOG(INFO) << "Created cgroup " << path;
 
-    // For isolated apps, this is called from system_server. system_server does not have the
-    // capability to lchown files to the isolated app's UID. Since system_server already owns
-    // these files, we skip the chown to the app's UID to avoid failures. As a result, isolated
-    // processes will not have access to their memory cgroup files (memory.current and
-    // memory.events).
-    bool isolated_uid = isIsolatedUid(app_uid);
+    // system_server does not have the capability to transfer ownership (lchown)
+    // of files to other app UIDs. Similarly, we cannot lchown to isolated app
+    // UIDs. In these cases, we skip the chown of memory control files to the
+    // app's UID to avoid failures. The cgroup directory will remain owned by
+    // system:system, and system_server can still write to it. When the parent
+    // app eventually starts, Zygote (running as root) will verify the cgroup
+    // directory's existence and will apply the correct app UID ownership if needed.
+    bool skip_owner_chown = isIsolatedUid(app_uid) || (getuid() != 0);
 
     auto dir = std::unique_ptr<DIR, decltype(&closedir)>(opendir(path.c_str()), closedir);
     if (dir == NULL) {
@@ -426,7 +428,7 @@ static bool MkdirAndChown(const std::string& path, mode_t mode, uid_t uid, gid_t
         }
 
         uid_t uid_to_set = uid;
-        if (!isolated_uid &&
+        if (!skip_owner_chown &&
             (!strcmp(PROCESSGROUP_CGROUP_MEMORY_EVENTS_FILE, dir_entry->d_name) ||
              !strcmp(PROCESSGROUP_CGROUP_MEMORY_CURRENT_FILE, dir_entry->d_name))) {
             uid_to_set = app_uid;
