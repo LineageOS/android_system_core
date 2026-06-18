@@ -674,6 +674,12 @@ bool IsRecoveryMode() {
     return access("/system/bin/recovery", F_OK) == 0;
 }
 
+// Mechanics to override bootloder config for force normalboot
+bool ShouldOverrideForceNormalBoot(const std::string& cmdline, const std::string& bootconfig) {
+    return bootconfig.find("androidboot.override_force_normal_boot = \"1\"") != std::string::npos ||
+           cmdline.find("androidboot.override_force_normal_boot=1") != std::string::npos;
+}
+
 // Check if default mount namespace is ready to be used with APEX modules
 static bool is_default_mount_namespace_ready = false;
 

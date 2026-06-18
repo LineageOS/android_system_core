@@ -231,6 +231,7 @@ cc_library_headers {
 cc_defaults {
     name: "libinit_defaults",
     recovery_available: true,
+    ota_recovery_ramdisk_available: true,
     defaults: [
         "init_defaults",
         "selinux_policy_version",
@@ -339,6 +340,54 @@ cc_binary {
         "make_f2fs",
         "mke2fs",
         "sload_f2fs",
+    ],
+}
+
+cc_library_static {
+    name: "libinit.ota_recovery",
+    defaults: ["libinit_defaults"],
+    ota_recovery_ramdisk: true,
+    cflags: [
+        "-DRECOVERY",
+        "-DOVERRIDE_FORCE_NORMAL_BOOT",
+    ],
+    exclude_static_libs: [
+        "libxml2",
+    ],
+    exclude_generated_sources: [
+        "apex-info-list",
+    ],
+    exclude_shared_libs: [
+        "libbinder",
+        "libutils",
+    ],
+}
+
+cc_binary {
+    name: "init_second_stage.ota_recovery",
+    defaults: ["init_second_stage_defaults"],
+    stem: "init",
+    static_libs: ["libinit.ota_recovery"],
+    visibility: ["//vendor:__subpackages__"],
+    ota_recovery_ramdisk: true,
+    cflags: [
+        "-DRECOVERY",
+        "-DOVERRIDE_FORCE_NORMAL_BOOT",
+    ],
+    exclude_static_libs: [
+        "libxml2",
+    ],
+    exclude_generated_sources: [
+        "apex-info-list",
+    ],
+    exclude_shared_libs: [
+        "libbinder",
+        "libutils",
+    ],
+    srcs: [
+        "first_stage_init.cpp",
+        "first_stage_mount.cpp",
+        "first_stage_mount_android.cpp",
     ],
 }
 
