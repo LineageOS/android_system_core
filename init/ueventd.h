@@ -17,10 +17,23 @@
 #ifndef _INIT_UEVENTD_H_
 #define _INIT_UEVENTD_H_
 
+#include <memory>
+#include <vector>
+
+#include "uevent.h"
+#include "uevent_dependency_graph.h"
+#include "uevent_handler.h"
+
 namespace android {
 namespace init {
 
 int ueventd_main(int argc, char** argv);
+
+int GetTaskPriority(const Uevent& uevent);
+
+void HandleUeventTask(Uevent uevent,
+                      const std::vector<std::shared_ptr<UeventHandler>>& uevent_handlers,
+                      UeventDependencyGraph& graph);
 
 }  // namespace init
 }  // namespace android
