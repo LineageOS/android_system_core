@@ -18,3 +18,6 @@ service zygote /system/bin/app_process64 -Xzygote /system/bin --zygote --start-s
     onrestart restart wificond
     task_profiles ProcessCapacityHigh MaxPerformance
     critical window=${zygote.critical_window.minute:-off} target=zygote-fatal
+
+    # Set LD_PREPEND_BUNDLES=1 to thell the linker to use /system/lib64/bundles/libzygote_bundle.so
+    setenv LD_PREPEND_BUNDLES ${persist.device_config.memory_management_native_boot.zapts.bundles:-0}
