@@ -868,6 +868,10 @@ static void DoReboot(unsigned int cmd, const std::string& reason,
     if (GetDataFsType().empty()) {
         sync();
         LogShutdownTime(UMOUNT_STAT_SKIPPED, t);
+        // Terminate all active userspace processes before rebooting. This prevents
+        // pKVM from intercepting warm reset calls as a security precaution while
+        // crosvm_security_vm is still holding guest pages.
+        KillAllProcesses(true);
         RebootSystem(cmd, reboot_target, reason);
         abort();
     }
