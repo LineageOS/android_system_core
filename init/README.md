@@ -367,7 +367,8 @@ runs the service.
   If not specified and no transition is defined in policy, defaults to the init context.
 
 `setenv <name> <value>`
-> Set the environment variable _name_ to _value_ in the launched process.
+> Set the environment variable _name_ to _value_ in the launched process. Properties are expanded
+  within _value_.
 
 `shared_kallsyms`
 > If set, init will behave as if the service specified "file /proc/kallsyms r",

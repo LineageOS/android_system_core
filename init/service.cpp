@@ -532,7 +532,13 @@ void Service::RunService(const std::vector<Descriptor>& descriptors,
         setenv(key.c_str(), value.c_str(), 1);
     }
     for (const auto& [key, value] : environment_vars_) {
-        setenv(key.c_str(), value.c_str(), 1);
+        if (auto expanded = ExpandProps(value)) {
+            setenv(key.c_str(), expanded.value().c_str(), 1);
+        } else {
+            LOG(ERROR) << "fail to expand environment variable " << value << ": "
+                       << expanded.error() << " Setting it as is.";
+            setenv(key.c_str(), value.c_str(), 1);
+        }
     }
 
     for (const auto& descriptor : descriptors) {
