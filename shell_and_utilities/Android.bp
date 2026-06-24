@@ -69,6 +69,7 @@ phony {
 phony {
     name: "shell_and_utilities_vendor_ramdisk",
     required: [
+        "modprobe.vendor_ramdisk",
         "sh.vendor_ramdisk",
         "toybox.vendor_ramdisk",
     ],
