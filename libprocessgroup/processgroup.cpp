@@ -732,6 +732,8 @@ int KillProcessGroup(
 
         ret = RemoveCgroup(hierarchy_root_path.c_str(), uid, initialPid, true);
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
         if (isMemoryCgroupSupported() && UsePerAppMemcg()) {
             // This per-application memcg v1 case should eventually be removed after migration to
             // memcg v2.
@@ -743,6 +745,7 @@ int KillProcessGroup(
                 PLOG(ERROR) << "Unable to remove memcg v1 cgroup " << memcg_v1_cgroup_path;
             }
         }
+#pragma clang diagnostic pop
 
         if (once) break;
         if (std::chrono::steady_clock::now() >= until) break;
@@ -819,6 +822,8 @@ int createProcessGroup(uid_t uid, uid_t actual_uid, pid_t initialPid, bool memCo
         return -EINVAL;
     }
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
     if (memControl && !UsePerAppMemcg()) {
         LOG(ERROR) << "service memory controls are used without per-process memory cgroup support";
         return -EINVAL;
@@ -834,6 +839,7 @@ int createProcessGroup(uid_t uid, uid_t actual_uid, pid_t initialPid, bool memCo
             return ret;
         }
     }
+#pragma clang diagnostic pop
 
     std::string cgroup;
     CgroupGetControllerPath(CGROUPV2_HIERARCHY_NAME, &cgroup);
