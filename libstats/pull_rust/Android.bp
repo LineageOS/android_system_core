@@ -29,6 +29,7 @@ rust_bindgen {
         "//system/memory/guardian",
         "//system/zygote:__subpackages__",
         "//build/make/tools/aconfig/statslog_aconfig",
+        "//frameworks/base/libs/native_activity_thread",
     ],
     source_stem: "bindings",
     bindgen_flags: [
