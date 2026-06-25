@@ -60,7 +60,7 @@ subsystem vfio
 /dev/dri/*                0666   root       graphics
 
 # udmabuf driver
-/dev/udmabuf              0666   root       root
+/dev/udmabuf              0444   root       root
 
 # these should not be world writable
 /dev/uhid                 0660   uhid       uhid
