@@ -370,7 +370,7 @@ Done: ;
             // the callback (and potentially even reused) before the function returns so
             // we need to be a little careful when removing the file descriptor afterwards.
             int callbackResult = response.request.callback->handleEvent(fd, events, data);
-            if (callbackResult == 0) {
+            if (callbackResult == LooperCallback::CALLBACK_REMOVE) {
                 std::scoped_lock _l(mLock);
                 removeSequenceNumberLocked(response.seq);
             }
