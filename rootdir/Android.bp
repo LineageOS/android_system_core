@@ -24,6 +24,7 @@ prebuilt_etc {
     required: [
         "platform-bootclasspath",
         "init-perfetto.rc",
+        "init.zapts.rc",
     ],
 }
 
@@ -168,6 +169,12 @@ prebuilt_etc {
 prebuilt_etc {
     name: "init-perfetto.rc",
     src: "init-perfetto.rc",
+    sub_dir: "init",
+}
+
+prebuilt_etc {
+    name: "init.zapts.rc",
+    src: "init.zapts.rc",
     sub_dir: "init",
 }
 
