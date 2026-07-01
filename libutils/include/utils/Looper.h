@@ -47,8 +47,9 @@ namespace android {
  * a bitmask of the poll events that were triggered (typically EVENT_INPUT),
  * and the data pointer that was originally supplied.
  *
- * Implementations should return 1 to continue receiving callbacks, or 0
- * to have this file descriptor and callback unregistered from the looper.
+ * Implementations should return LooperCallback::CALLBACK_CONTINUE to continue receiving
+ * callbacks, or LooperCallback::CALLBACK_REMOVE to have this file descriptor and callback
+ * unregistered from the looper.
  */
 typedef int (*Looper_callbackFunc)(int fd, int events, void* data);
 
@@ -108,14 +109,28 @@ protected:
     virtual ~LooperCallback();
 
 public:
+    enum {
+        /**
+         * Return value from handleEvent:
+         * Keep the callback registered and continue receiving callbacks.
+         */
+        CALLBACK_CONTINUE = 1,
+
+        /**
+         * Return value from handleEvent:
+         * Unregister the callback from the looper.
+         */
+        CALLBACK_REMOVE = 0,
+    };
+
     /**
      * Handles a poll event for the given file descriptor.
      * It is given the file descriptor it is associated with,
      * a bitmask of the poll events that were triggered (typically EVENT_INPUT),
      * and the data pointer that was originally supplied.
      *
-     * Implementations should return 1 to continue receiving callbacks, or 0
-     * to have this file descriptor and callback unregistered from the looper.
+     * Implementations should return CALLBACK_CONTINUE to continue receiving callbacks, or
+     * CALLBACK_REMOVE to have this file descriptor and callback unregistered from the looper.
      */
     virtual int handleEvent(int fd, int events, void* data) = 0;
 };
@@ -338,8 +353,8 @@ public:
      * will no longer have a reference to it.  However, it is possible for the callback to
      * already be running.  Calling code is responsible for ensuring that this case is safely
      * handled. For example, if the callback takes care of removing itself during its own execution
-     * either by returning 0 or by calling this method, then it can be guaranteed to not be invoked
-     * again at any later time unless registered anew.
+     * either by returning LooperCallback::CALLBACK_REMOVE or by calling this method, then it can be
+     * guaranteed to not be invoked again at any later time unless registered anew.
      *
      * A simple way to avoid this problem is to use the version of addFd() that takes
      * a sp<LooperCallback> instead of a bare function pointer.  The LooperCallback will
