@@ -20,6 +20,7 @@
 #include <gtest/gtest.h>
 #include <private/android_filesystem_config.h>
 
+#include "com_android_init_flags.h"
 #include "firmware_handler.h"
 
 namespace android {
@@ -77,6 +78,7 @@ void TestUeventdFile(const std::string& content, const UeventdConfiguration& exp
     TestVector(expected.external_firmware_handlers, result.external_firmware_handlers,
                TestExternalFirmwareHandler);
     EXPECT_EQ(expected.parallel_restorecon_dirs, result.parallel_restorecon_dirs);
+    EXPECT_EQ(expected.priority_subsystems, result.priority_subsystems);
 }
 
 TEST(ueventd_parser, EmptyFile) {
@@ -298,6 +300,26 @@ parallel_restorecon disabled
 )";
 
     TestUeventdFile(ueventd_file2, {{}, {}, {}, {}, {}, {}, {}, true, 0, false});
+}
+
+TEST(ueventd_parser, PrioritySubsystems) {
+    auto ueventd_file = R"(
+priority_subsystems subsystem1 subsystem2
+priority_subsystems subsystem3
+)";
+
+    auto priority_subsystems = std::vector<std::string>{
+            "subsystem1",
+            "subsystem2",
+            "subsystem3",
+    };
+
+    auto expected_subsystems = com::android::init::flags::ueventd_priority_subsystems()
+                                       ? priority_subsystems
+                                       : std::vector<std::string>{};
+
+    TestUeventdFile(ueventd_file,
+                    {{}, {}, {}, {}, {}, {}, {}, false, 0, false, false, {}, expected_subsystems});
 }
 
 TEST(ueventd_parser, AllTogether) {

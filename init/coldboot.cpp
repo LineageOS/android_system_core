@@ -24,6 +24,7 @@
 #include <selinux/android.h>
 #include <selinux/selinux.h>
 #include <sys/stat.h>
+#include <algorithm>
 
 namespace android {
 namespace init {
@@ -40,10 +41,31 @@ void RestoreconRecurse(const std::string& dir) {
 }
 
 void ColdBoot::RegenerateUevents() {
-    uevent_listener_.RegenerateUevents([this](const Uevent& uevent) {
-        uevent_queue_.emplace_back(uevent);
-        return ListenerAction::kContinue;
-    });
+    if (priority_subsystems_.empty()) {
+        uevent_listener_.RegenerateUevents([this](const Uevent& uevent) {
+            uevent_queue_.emplace_back(uevent);
+            return ListenerAction::kContinue;
+        });
+        return;
+    }
+
+    std::vector<Uevent> priority_uevents;
+    std::vector<Uevent> normal_uevents;
+
+    uevent_listener_.RegenerateUevents(
+            [this, &priority_uevents, &normal_uevents](const Uevent& uevent) {
+                if (priority_subsystems_.count(uevent.subsystem) > 0) {
+                    priority_uevents.emplace_back(uevent);
+                } else {
+                    normal_uevents.emplace_back(uevent);
+                }
+                return ListenerAction::kContinue;
+            });
+
+    uevent_queue_ = std::move(priority_uevents);
+    uevent_queue_.reserve(uevent_queue_.size() + normal_uevents.size());
+    uevent_queue_.insert(uevent_queue_.end(), std::make_move_iterator(normal_uevents.begin()),
+                         std::make_move_iterator(normal_uevents.end()));
 }
 
 void ColdBoot::GenerateRestoreCon(const std::string& directory) {

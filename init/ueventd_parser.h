@@ -38,6 +38,7 @@ struct UeventdConfiguration {
     bool enable_parallel_restorecon = false;
     bool enable_parallel_ueventd_main_loop = false;
     std::optional<size_t> parallel_main_loop_max_workers;
+    std::vector<std::string> priority_subsystems;
 };
 
 UeventdConfiguration ParseConfig(const std::vector<std::string>& configs);

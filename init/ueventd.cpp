@@ -250,7 +250,8 @@ int ueventd_main(int argc, char** argv) {
     if (!android::base::GetBoolProperty(kColdBootDoneProp, false)) {
         ColdBoot cold_boot(uevent_listener, uevent_handlers,
                            ueventd_configuration.enable_parallel_restorecon,
-                           ueventd_configuration.parallel_restorecon_dirs);
+                           ueventd_configuration.parallel_restorecon_dirs,
+                           std::move(ueventd_configuration.priority_subsystems));
         cold_boot.Run();
     }
 

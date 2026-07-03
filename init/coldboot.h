@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <iterator>
 #include <memory>
 #include <set>
 #include <thread>
@@ -31,11 +32,14 @@ class ColdBoot {
   public:
     ColdBoot(UeventListener& uevent_listener,
              std::vector<std::shared_ptr<UeventHandler>>& uevent_handlers,
-             bool enable_parallel_restorecon, std::vector<std::string> parallel_restorecon_queue)
+             bool enable_parallel_restorecon, std::vector<std::string> parallel_restorecon_queue,
+             std::vector<std::string> priority_subsystems)
         : uevent_listener_(uevent_listener),
           uevent_handlers_(uevent_handlers),
           enable_parallel_restorecon_(enable_parallel_restorecon),
-          parallel_restorecon_queue_(parallel_restorecon_queue) {}
+          parallel_restorecon_queue_(parallel_restorecon_queue),
+          priority_subsystems_(std::make_move_iterator(priority_subsystems.begin()),
+                               std::make_move_iterator(priority_subsystems.end())) {}
 
     void Run();
 
@@ -53,6 +57,8 @@ class ColdBoot {
     std::vector<std::string> restorecon_queue_;
 
     std::vector<std::string> parallel_restorecon_queue_;
+
+    std::set<std::string> priority_subsystems_;
 };
 
 }  // namespace init

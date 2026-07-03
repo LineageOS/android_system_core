@@ -19,11 +19,14 @@
 #include <grp.h>
 #include <pwd.h>
 
+#include <android-base/logging.h>
 #include <android-base/parseint.h>
 
 #include "import_parser.h"
 #include "keyword_map.h"
 #include "parser.h"
+
+#include "com_android_init_flags.h"
 
 using android::base::ParseByteCount;
 
@@ -158,6 +161,22 @@ Result<void> ParseParallelRestoreconDirsLine(std::vector<std::string>&& args,
     }
 
     std::move(std::next(args.begin()), args.end(), std::back_inserter(*parallel_restorecon_dirs));
+
+    return {};
+}
+
+Result<void> ParsePrioritySubsystemsLine(std::vector<std::string>&& args,
+                                         std::vector<std::string>* priority_subsystems) {
+    if (!com::android::init::flags::ueventd_priority_subsystems()) {
+        LOG(INFO) << "ueventd_priority_subsystems flag is disabled, "
+                  << "ignoring priority_subsystems configuration";
+        return {};
+    }
+    if (args.size() < 2) {
+        return Error() << "priority_subsystems must have at least 1 entry";
+    }
+
+    std::move(std::next(args.begin()), args.end(), std::back_inserter(*priority_subsystems));
 
     return {};
 }
@@ -305,6 +324,9 @@ UeventdConfiguration ParseConfig(const std::vector<std::string>& configs) {
     parser.AddSingleLineParser("parallel_restorecon_dir",
                                std::bind(ParseParallelRestoreconDirsLine, _1,
                                          &ueventd_configuration.parallel_restorecon_dirs));
+    parser.AddSingleLineParser(
+            "priority_subsystems",
+            std::bind(ParsePrioritySubsystemsLine, _1, &ueventd_configuration.priority_subsystems));
     parser.AddSingleLineParser("parallel_restorecon",
                                std::bind(ParseEnabledDisabledLine, _1,
                                          &ueventd_configuration.enable_parallel_restorecon));
