@@ -8,3 +8,11 @@ flag {
   bug: "430701171"
   is_fixed_read_only: true
 }
+
+flag {
+  name: "ueventd_priority_subsystems"
+  namespace: "system_performance"
+  description: "Guard the ueventd priority subsystems configuration feature."
+  bug: "518959869"
+  is_fixed_read_only: true
+}
