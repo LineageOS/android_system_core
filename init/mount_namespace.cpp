@@ -26,7 +26,6 @@
 #include <android-base/properties.h>
 #include <android-base/result.h>
 #include <android-base/unique_fd.h>
-#include <com_android_apex_flags.h>
 
 #include "apex_init_util.h"
 #include "util.h"
@@ -89,12 +88,10 @@ bool NeedsTwoMountNamespaces() {
         // devices.
         if (IsMicrodroid()) return false;
 
-        if constexpr (com::android::apex::flags::mount_before_data()) {
-            // If apexd can mount APEXes before the data partition is ready, a single mount
-            // namespace is enough.
-            if (CanMountApexBeforeData()) {
-                return false;
-            }
+        // If apexd can mount APEXes before the data partition is ready, a single mount
+        // namespace is enough.
+        if (CanMountApexBeforeData()) {
+            return false;
         }
 
         return true;
@@ -205,10 +202,8 @@ bool SetupMountNamespaces() {
         default_ns_id = GetMountNamespaceId();
     }
 
-    if constexpr (com::android::apex::flags::mount_before_data()) {
-        // Expose the decision to other components like apexd
-        SetProperty("ro.init.mnt_ns.count", needs_two_mnt_ns ? "2" : "1");
-    }
+    // Expose the decision to other components like apexd
+    SetProperty("ro.init.mnt_ns.count", needs_two_mnt_ns ? "2" : "1");
 
     LOG(INFO) << "SetupMountNamespaces done";
     return true;
