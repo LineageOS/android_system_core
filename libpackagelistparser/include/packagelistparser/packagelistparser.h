@@ -54,7 +54,19 @@ typedef struct pkg_info {
   /** Spare pointer for the caller to stash extra data off. */
   void* private_data;
 
-  /** Package's AndroidManifest.xml profileable flag. */
+  /**
+   * Package's AndroidManifest.xml profileable flag.
+   * Specifies whether the application can be profiled by system services.
+   * See https://developer.android.com/guide/topics/manifest/profileable-element
+   */
+  bool profileable;
+
+  /**
+   * Package's AndroidManifest.xml profileable from shell flag.
+   * Specifies whether the user of the device can profile this application
+   * through local debugging tools (e.g. simpleperf).
+   * See https://developer.android.com/guide/topics/manifest/profileable-element
+   */
   bool profileable_from_shell;
 
   /** Package's AndroidManifest.xml version code. */
