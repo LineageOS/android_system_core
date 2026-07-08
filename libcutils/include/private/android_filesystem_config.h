@@ -156,6 +156,7 @@
 #define AID_SDV_RPC_AGENT 1101       /* Software defined vehicle RPC agent */
 #define AID_SDV_INIT_OPEN_DICE 1102  /* Software defined vehicle init open dice driver */
 #define AID_AOAD 1103                /* uid for aoa daemon */
+#define AID_PROFCOLLECTD 1104        /* profcollectd daemon */
 // Additions to this file must be accompanied by updates to expect_ids() in
 // bionic/tests/grp_pwd_test.cpp.
 
