@@ -20,7 +20,6 @@
 #include <errno.h>
 #include <unistd.h>
 
-#include <regex>
 #include <string_view>
 
 #include <android-base/file.h>
@@ -31,6 +30,7 @@
 #include <processgroup/util.h>
 
 using android::base::StrCat;
+using android::base::StringReplace;
 using android::base::WriteStringToFile;
 
 static constexpr std::string_view CGROUP_PROCS_FILE = "/cgroup.procs";
@@ -83,8 +83,8 @@ std::string CgroupControllerWrapper::GetTasksFilePath(const std::string& rel_pat
 std::string CgroupControllerWrapper::GetProcsFilePath(const std::string& rel_path, uid_t uid,
                                                       pid_t pid) const {
     std::string proc_path = StrCat(path(), "/", rel_path);
-    proc_path = regex_replace(proc_path, std::regex("<uid>"), std::to_string(uid));
-    proc_path = regex_replace(proc_path, std::regex("<pid>"), std::to_string(pid));
+    proc_path = StringReplace(proc_path, "<uid>", std::to_string(uid), true);
+    proc_path = StringReplace(proc_path, "<pid>", std::to_string(pid), true);
 
     return StrCat(proc_path, CGROUP_PROCS_FILE);
 }
