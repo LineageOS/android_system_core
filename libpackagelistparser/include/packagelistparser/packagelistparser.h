@@ -29,6 +29,12 @@ typedef struct gid_list {
   gid_t* gids;
 } gid_list;
 
+typedef enum {
+  PKG_PROFILEABLE_NONE = 0,
+  PKG_PROFILEABLE = 1,
+  PKG_PROFILEABLE_FROM_SHELL = 2,
+} pkg_profileable_type;
+
 typedef struct pkg_info {
   /** Package name like "com.android.blah". */
   char* name;
@@ -55,19 +61,11 @@ typedef struct pkg_info {
   void* private_data;
 
   /**
-   * Package's AndroidManifest.xml profileable flag.
-   * Specifies whether the application can be profiled by system services.
+   * Package's AndroidManifest.xml profileable status.
+   * Specifies whether and how the application can be profiled.
    * See https://developer.android.com/guide/topics/manifest/profileable-element
    */
-  bool profileable;
-
-  /**
-   * Package's AndroidManifest.xml profileable from shell flag.
-   * Specifies whether the user of the device can profile this application
-   * through local debugging tools (e.g. simpleperf).
-   * See https://developer.android.com/guide/topics/manifest/profileable-element
-   */
-  bool profileable_from_shell;
+  pkg_profileable_type profileable;
 
   /** Package's AndroidManifest.xml version code. */
   long version_code;

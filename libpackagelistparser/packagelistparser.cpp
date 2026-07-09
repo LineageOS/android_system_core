@@ -84,10 +84,16 @@ static bool parse_line(const char* path, size_t line_number, const char* line, p
     return false;
   }
 
-  // Convert integers to bools.
   info->debuggable = debuggable;
-  info->profileable_from_shell = profileable_from_shell;
-  info->profileable = profileable;
+  if (profileable) {
+    if (profileable_from_shell) {
+      info->profileable = PKG_PROFILEABLE_FROM_SHELL;
+    } else {
+      info->profileable = PKG_PROFILEABLE;
+    }
+  } else {
+    info->profileable = PKG_PROFILEABLE_NONE;
+  }
 
   return true;
 }
