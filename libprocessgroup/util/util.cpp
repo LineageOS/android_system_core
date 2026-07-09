@@ -31,6 +31,7 @@
 #include "../internal.h"
 
 using android::base::GetUintProperty;
+using android::base::StrCat;
 
 namespace {
 
@@ -196,9 +197,8 @@ bool ActivateControllers(const std::string& path, const CgroupDescriptorMap& des
         const uint32_t flags = descriptor.controller()->flags();
 
         if (flags & CGROUPRC_CONTROLLER_FLAG_NEEDS_ACTIVATION) {
-            std::string str("+");
-            str.append(descriptor.controller()->name());
-            if (!android::base::WriteStringToFile(str, path + "/cgroup.subtree_control")) {
+            std::string str = StrCat("+", descriptor.controller()->name());
+            if (!android::base::WriteStringToFile(str, StrCat(path, "/cgroup.subtree_control"))) {
                 if (flags & CGROUPRC_CONTROLLER_FLAG_OPTIONAL) {
                     PLOG(WARNING) << "Activation of cgroup controller " << str
                                   << " failed in path " << path;

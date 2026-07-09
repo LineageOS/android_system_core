@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #include <regex>
+#include <string_view>
 
 #include <android-base/file.h>
 #include <android-base/logging.h>
@@ -32,9 +33,9 @@
 using android::base::StrCat;
 using android::base::WriteStringToFile;
 
-static constexpr const char* CGROUP_PROCS_FILE = "/cgroup.procs";
-static constexpr const char* CGROUP_TASKS_FILE = "/tasks";
-static constexpr const char* CGROUP_TASKS_FILE_V2 = "/cgroup.threads";
+static constexpr std::string_view CGROUP_PROCS_FILE = "/cgroup.procs";
+static constexpr std::string_view CGROUP_TASKS_FILE = "/tasks";
+static constexpr std::string_view CGROUP_TASKS_FILE_V2 = "/cgroup.threads";
 
 uint32_t CgroupControllerWrapper::version() const {
     CHECK(HasValue());
@@ -71,22 +72,21 @@ bool CgroupControllerWrapper::IsUsable() {
 }
 
 std::string CgroupControllerWrapper::GetTasksFilePath(const std::string& rel_path) const {
-    std::string tasks_path = path();
+    std::string_view tasks_file = (version() == 1) ? CGROUP_TASKS_FILE : CGROUP_TASKS_FILE_V2;
 
     if (!rel_path.empty()) {
-        tasks_path += "/" + rel_path;
+        return StrCat(path(), "/", rel_path, tasks_file);
     }
-    return (version() == 1) ? tasks_path + CGROUP_TASKS_FILE : tasks_path + CGROUP_TASKS_FILE_V2;
+    return StrCat(path(), tasks_file);
 }
 
 std::string CgroupControllerWrapper::GetProcsFilePath(const std::string& rel_path, uid_t uid,
                                                       pid_t pid) const {
-    std::string proc_path(path());
-    proc_path.append("/").append(rel_path);
+    std::string proc_path = StrCat(path(), "/", rel_path);
     proc_path = regex_replace(proc_path, std::regex("<uid>"), std::to_string(uid));
     proc_path = regex_replace(proc_path, std::regex("<pid>"), std::to_string(pid));
 
-    return proc_path.append(CGROUP_PROCS_FILE);
+    return StrCat(proc_path, CGROUP_PROCS_FILE);
 }
 
 bool CgroupControllerWrapper::GetTaskGroup(pid_t tid, std::string* group) const {
