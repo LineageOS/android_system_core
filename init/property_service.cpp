@@ -440,11 +440,15 @@ static uint32_t SendControlMessage(const std::string& msg, const std::string& na
                                    SocketConnection* socket, std::string* error) {
     auto lock = std::lock_guard{accept_messages_lock};
     if (!accept_messages) {
-        // If we're already shutting down and you're asking us to stop something,
-        // just say we did (https://issuetracker.google.com/336223505).
-        if (msg == "stop") return PROP_SUCCESS;
+        if (msg == "start" || msg == "stop") {
+            // If we're already shutting down and you're asking us to start/stop something,
+            // just say we did https://issuetracker.google.com/336223505 and http://b/527901153.
+            LOG(WARNING) << "Received control message '" << msg << "' for '" << name
+                         << "' after shutdown, treating as no-op";
+            return PROP_SUCCESS;
+        }
 
-        *error = "Received control message after shutdown, ignoring";
+        *error = "Received control message after shutdown, rejecting";
         return PROP_ERROR_HANDLE_CONTROL_MESSAGE;
     }
 

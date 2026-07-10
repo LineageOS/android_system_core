@@ -42,6 +42,7 @@ prebuilt_etc {
         "init.boringssl.zygote64.rc",
         "init.boringssl.zygote64_32.rc",
         "init-perfetto.rc",
+        "init.zapts.rc",
     ],
 }
 
@@ -186,6 +187,12 @@ prebuilt_etc {
 prebuilt_etc {
     name: "init-perfetto.rc",
     src: "init-perfetto.rc",
+    sub_dir: "init",
+}
+
+prebuilt_etc {
+    name: "init.zapts.rc",
+    src: "init.zapts.rc",
     sub_dir: "init",
 }
 
