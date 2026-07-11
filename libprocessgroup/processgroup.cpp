@@ -44,13 +44,13 @@
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/properties.h>
-#include <android-base/stringprintf.h>
+#include <android-base/strings.h>
 #include <cutils/android_filesystem_config.h>
 #include <processgroup/processgroup.h>
 #include <task_profiles.h>
 
 using android::base::GetBoolProperty;
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::WriteStringToFile;
 
 using namespace std::chrono_literals;
@@ -88,7 +88,7 @@ static bool CgroupKillAvailable() {
         CgroupGetControllerPath(CGROUPV2_HIERARCHY_NAME, &cg_kill);
         // cgroup.kill is not on the root cgroup, so check a non-root cgroup that should always
         // exist
-        cg_kill = BuildCgroupUidDirPath(cg_kill.c_str(), AID_ROOT, true) + '/' +
+        cg_kill = BuildCgroupUidDirPath(cg_kill, AID_ROOT, true) + '/' +
                   PROCESSGROUP_CGROUP_KILL_FILE;
         cgroup_kill_available = access(cg_kill.c_str(), F_OK) == 0;
     });
@@ -136,7 +136,7 @@ bool CgroupGetAttributePath(const std::string& attr_name, std::string* path) {
     }
 
     if (path) {
-        *path = StringPrintf("%s/%s", attr->controller()->path(), attr->file_name().c_str());
+        *path = StrCat(attr->controller()->path(), "/", attr->file_name());
     }
 
     return true;
@@ -286,7 +286,7 @@ bool SetUserProfiles(uid_t uid, const std::vector<std::string>& profiles) {
                                                        false);
 }
 
-static int RemoveCgroup(const char* cgroup, uid_t uid, pid_t pid, bool v2_path) {
+static int RemoveCgroup(std::string_view cgroup, uid_t uid, pid_t pid, bool v2_path) {
     auto path = GetCgroupPath(cgroup, uid, pid, v2_path);
     int ret = TEMP_FAILURE_RETRY(rmdir(path.c_str()));
     if (ret) {
@@ -316,7 +316,7 @@ static void UnfreezeProcess(std::string const& path) {
     // The value of cgroup.freeze when the process is not frozen.
     static const std::string notFrozen = "0\n";
 
-    auto freeze_file = StringPrintf("%s/cgroup.freeze", path.c_str());
+    auto freeze_file = StrCat(path, "/cgroup.freeze");
     if (!android::base::WriteStringToFile(notFrozen, freeze_file)) {
         LOG(WARNING) << "UnfreezeProcess failed to write " << freeze_file << " " << errno;
     }
@@ -336,7 +336,7 @@ static bool RemoveEmptyUidCgroups(const std::string& uid_path) {
                 continue;
             }
 
-            auto path = StringPrintf("%s/%s", uid_path.c_str(), dir->d_name);
+            auto path = StrCat(uid_path, "/", dir->d_name);
             LOG(INFO) << "Removing " << path;
             if (rmdir(path.c_str()) == -1) {
                 if (errno != EBUSY) {
@@ -388,7 +388,7 @@ void removeAllEmptyProcessGroups() {
                     continue;
                 }
 
-                auto path = StringPrintf("%s/%s", cgroup_root_path.c_str(), dir->d_name);
+                auto path = StrCat(cgroup_root_path, "/", dir->d_name);
                 if (!RemoveEmptyUidCgroups(path)) {
                     LOG(VERBOSE) << "Skip removing " << path;
                     continue;
@@ -487,7 +487,7 @@ bool sendSignalToProcessGroup(uid_t uid, pid_t initialPid, int signal) {
     if (CgroupsAvailable()) {
         std::string hierarchy_root_path, cgroup_v2_path;
         CgroupGetControllerPath(CGROUPV2_HIERARCHY_NAME, &hierarchy_root_path);
-        cgroup_v2_path = GetCgroupPath(hierarchy_root_path.c_str(), uid, initialPid, true);
+        cgroup_v2_path = GetCgroupPath(hierarchy_root_path, uid, initialPid, true);
 
         if (signal == SIGKILL && CgroupKillAvailable()) {
             LOG(VERBOSE) << "Using " << PROCESSGROUP_CGROUP_KILL_FILE << " to SIGKILL "
@@ -658,7 +658,7 @@ int KillProcessGroup(
     CgroupGetControllerPath(CGROUPV2_HIERARCHY_NAME, &hierarchy_root_path);
 
     const std::string cgroup_v2_path =
-            GetCgroupPath(hierarchy_root_path.c_str(), uid, initialPid, true);
+            GetCgroupPath(hierarchy_root_path, uid, initialPid, true);
 
     const std::string eventsfile = cgroup_v2_path + '/' + PROCESSGROUP_CGROUP_EVENTS_FILE;
     android::base::unique_fd events_fd(open(eventsfile.c_str(), O_RDONLY));
@@ -730,7 +730,7 @@ int KillProcessGroup(
             reclaim.ExecuteForProcess(uid, initialPid);
         }
 
-        ret = RemoveCgroup(hierarchy_root_path.c_str(), uid, initialPid, true);
+        ret = RemoveCgroup(hierarchy_root_path, uid, initialPid, true);
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -739,9 +739,9 @@ int KillProcessGroup(
             // memcg v2.
             std::string memcg_apps_path;
             if (CgroupGetMemcgAppsPath(&memcg_apps_path) &&
-                (ret = RemoveCgroup(memcg_apps_path.c_str(), uid, initialPid, false)) < 0) {
+                (ret = RemoveCgroup(memcg_apps_path, uid, initialPid, false)) < 0) {
                 const auto memcg_v1_cgroup_path =
-                        GetCgroupPath(memcg_apps_path.c_str(), uid, initialPid, false);
+                        GetCgroupPath(memcg_apps_path, uid, initialPid, false);
                 PLOG(ERROR) << "Unable to remove memcg v1 cgroup " << memcg_v1_cgroup_path;
             }
         }
@@ -764,7 +764,7 @@ int killProcessGroupOnce(uid_t uid, pid_t initialPid, int signal) {
 
 static int createProcessGroupInternal(uid_t uid, uid_t actual_uid, pid_t initialPid,
                                       std::string cgroup, bool activate_controllers) {
-    auto uid_path = BuildCgroupUidDirPath(cgroup.c_str(), uid, activate_controllers);
+    auto uid_path = BuildCgroupUidDirPath(cgroup, uid, activate_controllers);
 
     struct stat cgroup_stat;
     mode_t cgroup_mode = 0750;
@@ -791,7 +791,7 @@ static int createProcessGroupInternal(uid_t uid, uid_t actual_uid, pid_t initial
         }
     }
 
-    auto uid_pid_path = NewCgroupForProcess(cgroup.c_str(), uid, initialPid, activate_controllers);
+    auto uid_pid_path = NewCgroupForProcess(cgroup, uid, initialPid, activate_controllers);
 
     if (!MkdirAndChown(uid_pid_path, cgroup_mode, cgroup_uid, cgroup_gid, actual_uid)) {
         PLOG(ERROR) << "Failed to make and chown " << uid_pid_path;
@@ -863,7 +863,7 @@ int createCGroupForCloneInto(uid_t uid, pid_t zygote_pid, uint64_t start_seq) {
     std::string cgroup;
     CgroupGetControllerPath(CGROUPV2_HIERARCHY_NAME, &cgroup);
 
-    auto uid_path = BuildCgroupUidDirPath(cgroup.c_str(), uid, true);
+    auto uid_path = BuildCgroupUidDirPath(cgroup, uid, true);
 
     struct stat cgroup_stat;
     mode_t cgroup_mode = 0750;
@@ -892,7 +892,7 @@ int createCGroupForCloneInto(uid_t uid, pid_t zygote_pid, uint64_t start_seq) {
         return -saved_errno;
     }
 
-    std::string cgroup_path = JoinPathForCloneInto(uid_path.c_str(), zygote_pid, start_seq);
+    std::string cgroup_path = JoinPathForCloneInto(uid_path, zygote_pid, start_seq);
 
     if (!MkdirAndChown(cgroup_path, cgroup_mode, cgroup_uid, cgroup_gid, uid)) {
         int saved_errno = errno;
