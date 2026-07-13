@@ -42,6 +42,7 @@
 #include <mutex>
 #include <optional>
 #include <queue>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -52,7 +53,6 @@
 #include <android-base/parseint.h>
 #include <android-base/properties.h>
 #include <android-base/result.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <fs_mgr.h>
 #include <private/android_filesystem_config.h>
@@ -90,7 +90,7 @@ using android::base::ReadFileToString;
 using android::base::Result;
 using android::base::Split;
 using android::base::StartsWith;
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::Timer;
 using android::base::Trim;
 using android::base::unique_fd;
@@ -508,8 +508,8 @@ uint32_t CheckPermissions(const std::string& name, const std::string& value,
 
     if (StartsWith(name, "ctl.")) {
         if (!CheckControlPropertyPerms(name, value, source_context, cr)) {
-            *error = StringPrintf("Invalid permissions to perform '%s' on '%s'", name.c_str() + 4,
-                                  value.c_str());
+            *error = StrCat("Invalid permissions to perform '", name.substr(4),
+                            "' on '", value, "'");
             return PROP_ERROR_HANDLE_CONTROL_MESSAGE;
         }
 
@@ -524,16 +524,14 @@ uint32_t CheckPermissions(const std::string& name, const std::string& value,
         // Info about contexts are available also in the selinux denials in the kernel message,
         // but they may be suppressed by the ratelimiter, in which case this log from init can be
         // helpful.
-        *error = StringPrintf(
-                "SELinux permission check failed "
-                "(source_context=%s, target_context=%s)",
-                source_context.c_str(), target_context ?: "(null)");
+        *error = StrCat("SELinux permission check failed (source_context=", source_context,
+                        ", target_context=", target_context ?: "(null)", ")");
         return PROP_ERROR_PERMISSION_DENIED;
     }
 
     if (!CheckType(type, value)) {
-        *error = StringPrintf("Property type check failed, value doesn't match expected type '%s'",
-                              (type ?: "(null)"));
+        *error = StrCat("Property type check failed, value doesn't match expected type '",
+                        type ?: "(null)", "'");
         return PROP_ERROR_INVALID_VALUE;
     }
 
@@ -556,13 +554,13 @@ std::optional<uint32_t> HandlePropertySet(const std::string& name, const std::st
     // sys.powerctl is a special property that is used to make the device reboot.  We want to log
     // any process that sets this property to be able to accurately blame the cause of a shutdown.
     if (name == "sys.powerctl") {
-        std::string cmdline_path = StringPrintf("proc/%d/cmdline", cr.pid);
+        std::string cmdline_path = StrCat("proc/", std::to_string(cr.pid), "/cmdline");
         std::string process_cmdline;
         std::string process_log_string;
         if (ReadFileToString(cmdline_path, &process_cmdline)) {
             // Since cmdline is null deliminated, .c_str() conveniently gives us just the process
             // path.
-            process_log_string = StringPrintf(" (%s)", process_cmdline.c_str());
+            process_log_string = StrCat(" (", process_cmdline.c_str(), ")");
         }
         LOG(INFO) << "Received sys.powerctl='" << value << "' from pid: " << cr.pid
                   << process_log_string;
