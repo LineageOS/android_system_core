@@ -32,7 +32,6 @@
 #include <android-base/chrono_utils.h>
 #include <android-base/file.h>
 #include <android-base/logging.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <android/avf_cc_flags.h>
 #include <com_android_apex_flags.h>
@@ -52,7 +51,7 @@
 using android::base::ReadFileToString;
 using android::base::Result;
 using android::base::Split;
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::Timer;
 using android::fs_mgr::AvbHandle;
 using android::fs_mgr::AvbHandleStatus;
@@ -248,7 +247,7 @@ void FirstStageMount::PreloadAvbKeys() {
             struct dirent* de;
             while ((de = readdir(dir.get()))) {
                 if (de->d_type != DT_REG) continue;
-                std::string full_path = StringPrintf("%s/%s", avb_key_dir, de->d_name);
+                std::string full_path = StrCat(avb_key_dir, "/", de->d_name);
                 key_paths.emplace_back(std::move(full_path));
             }
             std::sort(key_paths.begin(), key_paths.end());

@@ -27,7 +27,6 @@
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/properties.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <cutils/android_get_control_file.h>
 #include <cutils/sockets.h>
@@ -39,7 +38,7 @@
 
 using android::base::GetProperty;
 using android::base::StartsWith;
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::unique_fd;
 using android::base::WriteStringToFile;
 
@@ -343,8 +342,7 @@ Result<void> WritePidToFiles(std::vector<std::string>* files) {
                 if (default_cpuset.back() != '/') {
                     default_cpuset.push_back('/');
                 }
-                files->push_back(
-                        StringPrintf("%s%stasks", cpuset_path.c_str(), default_cpuset.c_str()));
+                files->push_back(StrCat(cpuset_path, default_cpuset, "tasks"));
             }
         }
     } else {

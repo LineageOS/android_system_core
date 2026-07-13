@@ -33,7 +33,6 @@
 #include <android-base/logging.h>
 #include <android-base/properties.h>
 #include <android-base/scopeguard.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <cutils/android_get_control_file.h>
 #include <cutils/sockets.h>
@@ -70,7 +69,7 @@ using android::base::Join;
 using android::base::make_scope_guard;
 using android::base::SetProperty;
 using android::base::StartsWith;
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::unique_fd;
 using android::base::WriteStringToFile;
 
@@ -720,7 +719,7 @@ Result<void> Service::Start() {
 
     if (oom_score_adjust_ != DEFAULT_OOM_SCORE_ADJUST) {
         std::string oom_str = std::to_string(oom_score_adjust_);
-        std::string oom_file = StringPrintf("/proc/%d/oom_score_adj", pid);
+        std::string oom_file = StrCat("/proc/", std::to_string(pid), "/oom_score_adj");
         if (!WriteStringToFile(oom_str, oom_file)) {
             PLOG(ERROR) << "couldn't write oom_score_adj";
         }

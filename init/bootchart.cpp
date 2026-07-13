@@ -32,6 +32,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <thread>
 
@@ -39,13 +40,12 @@
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/properties.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 
-using android::base::StringPrintf;
 using android::base::boot_clock;
 using android::base::GetBoolProperty;
 using android::base::ReadFileToString;
+using android::base::StrCat;
 using namespace std::chrono_literals;
 
 namespace android {
@@ -162,7 +162,7 @@ static void log_processes(FILE* log) {
 
     // /proc/<pid>/stat only has truncated task names, so get the full
     // name from /proc/<pid>/cmdline.
-    std::string cmdline_path = StringPrintf("/proc/%d/cmdline", pid);
+    std::string cmdline_path = StrCat("/proc/", std::to_string(pid), "/cmdline");
     std::string process_cmdline;
     if (ReadFileToString(cmdline_path, &process_cmdline)) {
       // Remove trailing null chars
@@ -197,7 +197,7 @@ static void log_processes(FILE* log) {
 
     // Read process stat line.
     std::string stat;
-    if (ReadFileToString(StringPrintf("/proc/%d/stat", pid), &stat)) {
+    if (ReadFileToString(StrCat("/proc/", std::to_string(pid), "/stat"), &stat)) {
       if (!process_cmdline.empty()) {
         // Substitute the process name with its real name.
         size_t open = stat.find('(');

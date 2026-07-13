@@ -40,6 +40,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -48,7 +49,6 @@
 #include <android-base/logging.h>
 #include <android-base/parseint.h>
 #include <android-base/properties.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <android-base/thread_annotations.h>
 #include <com_android_apex_flags.h>
@@ -110,7 +110,7 @@ using android::base::GetIntProperty;
 using android::base::GetProperty;
 using android::base::ReadFileToString;
 using android::base::SetProperty;
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::Timer;
 using android::base::Trim;
 using android::base::unique_fd;
@@ -556,7 +556,7 @@ static Result<void> HandleApexControlMessage(std::string_view action, const std:
 
 static bool HandleControlMessage(std::string_view message, const std::string& name,
                                  pid_t from_pid) {
-    std::string cmdline_path = StringPrintf("proc/%d/cmdline", from_pid);
+    std::string cmdline_path = StrCat("proc/", std::to_string(from_pid), "/cmdline");
     std::string process_cmdline;
     if (ReadFileToString(cmdline_path, &process_cmdline)) {
         std::replace(process_cmdline.begin(), process_cmdline.end(), '\0', ' ');
@@ -747,7 +747,8 @@ static void SetKernelVersion() {
         LOG(ERROR) << "Could not parse the kernel version from uname";
         return;
     }
-    SetProperty("ro.kernel.version", android::base::StringPrintf("%u.%u", major, minor));
+    SetProperty("ro.kernel.version",
+                android::base::StrCat(std::to_string(major), ".", std::to_string(minor)));
 }
 
 static void HandleSigtermSignal(const signalfd_siginfo& siginfo) {
@@ -1117,7 +1118,7 @@ int SecondStageMain(int argc, char** argv) {
 
     // Set init and its forked children's oom_adj.
     if (auto result =
-                WriteFile("/proc/1/oom_score_adj", StringPrintf("%d", DEFAULT_OOM_SCORE_ADJUST));
+                WriteFile("/proc/1/oom_score_adj", std::to_string(DEFAULT_OOM_SCORE_ADJUST));
         !result.has_value()) {
         LOG(ERROR) << "Unable to write " << DEFAULT_OOM_SCORE_ADJUST
                    << " to /proc/1/oom_score_adj: " << result.error();
