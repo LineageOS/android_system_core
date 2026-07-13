@@ -37,7 +37,7 @@ pub(crate) mod mem;
 use std::{
     boxed::Box,
     collections::HashSet,
-    fs::{create_dir, read_to_string, rename, File, OpenOptions},
+    fs::{File, OpenOptions, create_dir, read_to_string, rename},
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     string::ToString,
@@ -406,7 +406,7 @@ pub(crate) mod tests {
     use nix::sys::stat::{major, minor};
     use nix::unistd::pipe;
     use rand::distr::Alphanumeric;
-    use rand::Rng;
+    use rand::prelude::*;
     use tempfile::NamedTempFile;
 
     use super::*;
@@ -446,11 +446,7 @@ pub(crate) mod tests {
         );
 
         let mount_point = env::temp_dir().join(
-            rand::thread_rng()
-                .sample_iter(&Alphanumeric)
-                .take(10)
-                .map(char::from)
-                .collect::<String>(),
+            rand::rng().sample_iter(&Alphanumeric).take(10).map(char::from).collect::<String>(),
         );
 
         let mut base_path = Path::new(&mount_point).to_owned();
@@ -563,24 +559,23 @@ pub(crate) mod tests {
     #[test]
     fn test_configs_setup_with_instances() {
         let mount_point = setup_trace_mount_point(true, true, Some("my_instance".to_owned()));
-        assert!(TracerConfigs::new(
-            Some(10),
-            true,
-            TracerType::Mem,
-            Some(mount_point.to_str().unwrap().to_owned()),
-            Some("my_instance".to_owned()),
-            vec![],
-            vec![],
+        assert!(
+            TracerConfigs::new(
+                Some(10),
+                true,
+                TracerType::Mem,
+                Some(mount_point.to_str().unwrap().to_owned()),
+                Some("my_instance".to_owned()),
+                vec![],
+                vec![],
+            )
+            .is_ok()
         )
-        .is_ok())
     }
 
     pub(crate) fn setup_test_dir() -> PathBuf {
-        let test_base_dir: String = rand::thread_rng()
-            .sample_iter(&rand::distr::Alphanumeric)
-            .take(7)
-            .map(char::from)
-            .collect();
+        let test_base_dir: String =
+            rand::rng().sample_iter(&rand::distr::Alphanumeric).take(7).map(char::from).collect();
         let test_base_dir = format!(
             "{}/test/{}",
             std::fs::read_link("/proc/self/exe").unwrap().parent().unwrap().to_str().unwrap(),
