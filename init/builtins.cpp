@@ -48,6 +48,7 @@
 #include <cctype>
 #include <map>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 
@@ -57,7 +58,6 @@
 #include <android-base/parsedouble.h>
 #include <android-base/parseint.h>
 #include <android-base/properties.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <android-base/unique_fd.h>
 #include <bootloader_message/bootloader_message.h>
@@ -99,7 +99,7 @@ using android::base::ResultError;
 using android::base::SetProperty;
 using android::base::Split;
 using android::base::StartsWith;
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::unique_fd;
 using android::fs_mgr::Fstab;
 using android::fs_mgr::ReadFstabFromFile;
@@ -1144,7 +1144,7 @@ static Result<void> ExecWithFunctionOnFailure(const std::vector<std::string>& ar
     }
     (*service)->AddReapCallback([function](const siginfo_t& siginfo) {
         if (siginfo.si_code != CLD_EXITED || siginfo.si_status != 0) {
-            function(StringPrintf("Exec service failed, status %d", siginfo.si_status));
+            function(StrCat("Exec service failed, status ", std::to_string(siginfo.si_status)));
         }
     });
     if (auto result = (*service)->ExecStart(); !result.has_value()) {

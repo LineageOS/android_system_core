@@ -23,7 +23,6 @@
 #include <android-base/chrono_utils.h>
 #include <android-base/file.h>
 #include <android-base/logging.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 
 #include "tokenizer.h"
@@ -169,7 +168,7 @@ bool Parser::ParseConfigDir(const std::string& path) {
         // Ignore directories and only process regular files.
         if (current_file->d_type == DT_REG) {
             std::string current_path =
-                android::base::StringPrintf("%s/%s", path.c_str(), current_file->d_name);
+                android::base::StrCat(path, "/", current_file->d_name);
             files.emplace_back(current_path);
         }
     }

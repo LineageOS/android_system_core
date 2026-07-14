@@ -30,7 +30,6 @@
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/parseint.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <android-base/unique_fd.h>
 #include <cutils/sockets.h>
@@ -471,7 +470,8 @@ void SnapuserdSelinuxHelper::RelaunchFirstStageSnapuserd() {
         // Since daemon is not started as a service, we have
         // to explicitly set the OOM score to default which is unkillable
         std::string oom_str = std::to_string(DEFAULT_OOM_SCORE_ADJUST);
-        std::string oom_file = android::base::StringPrintf("/proc/%d/oom_score_adj", pid);
+        std::string oom_file =
+                android::base::StrCat("/proc/", std::to_string(pid), "/oom_score_adj");
         if (!android::base::WriteStringToFile(oom_str, oom_file)) {
             PLOG(ERROR) << "couldn't write oom_score_adj to snapuserd daemon with pid: " << pid;
         }
@@ -518,7 +518,7 @@ void SnapuserdSelinuxHelper::RelaunchFirstStageSnapuserd() {
     }
     if (using_ublk_) {
         close(sockets[0]);
-        std::string fd_arg = android::base::StringPrintf("--fd_num=%d", sockets[1]);
+        std::string fd_arg = android::base::StrCat("--fd_num=", std::to_string(sockets[1]));
         argv_.push_back(fd_arg);
     }
     std::vector<char*> argv;

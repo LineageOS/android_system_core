@@ -16,6 +16,7 @@
 
 #include <fstream>
 #include <functional>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <type_traits>
@@ -23,7 +24,7 @@
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/properties.h>
-#include <android-base/stringprintf.h>
+#include <android-base/strings.h>
 #include <android/api-level.h>
 #include <gtest/gtest.h>
 #include <selinux/selinux.h>
@@ -47,7 +48,7 @@
 using android::base::GetIntProperty;
 using android::base::GetProperty;
 using android::base::SetProperty;
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::StringReplace;
 using android::base::WaitForProperty;
 using namespace std::literals;
@@ -907,7 +908,7 @@ pid_t ForkExecvpAsync(const char* argv[]) {
 
 pid_t TracerPid(pid_t pid) {
     static constexpr std::string_view prefix{"TracerPid:"};
-    std::ifstream is(StringPrintf("/proc/%d/status", pid));
+    std::ifstream is(StrCat("/proc/", std::to_string(pid), "/status"));
     std::string line;
     while (std::getline(is, line)) {
         if (line.find(prefix) == 0) {

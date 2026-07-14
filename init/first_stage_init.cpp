@@ -37,7 +37,7 @@
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/stringify.h>
-#include <android-base/stringprintf.h>
+#include <android-base/strings.h>
 #include <android/avf_cc_flags.h>
 #include <fs_mgr.h>
 #include <modprobe/modprobe.h>
@@ -176,7 +176,7 @@ std::string GetPageSizeSuffix() {
     if (page_size <= 4096) {
         return "";
     }
-    return android::base::StringPrintf("_%zuk", page_size / 1024);
+    return android::base::StrCat("_", std::to_string(page_size / 1024), "k");
 }
 
 constexpr bool EndsWith(const std::string_view str, const std::string_view suffix) {

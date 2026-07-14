@@ -21,7 +21,7 @@
 #include <sys/stat.h>
 
 #include <android-base/file.h>
-#include <android-base/stringprintf.h>
+#include <android-base/strings.h>
 #include <gtest/gtest.h>
 
 using namespace std::literals::string_literals;
@@ -98,7 +98,7 @@ TEST(util, WriteFileBinary) {
 TEST(util, WriteFileNotExist) {
     std::string s("hello");
     TemporaryDir test_dir;
-    std::string path = android::base::StringPrintf("%s/does-not-exist", test_dir.path);
+    std::string path = android::base::StrCat(test_dir.path, "/does-not-exist");
     EXPECT_RESULT_OK(WriteFile(path, s));
     auto file_contents = ReadFile(path);
     ASSERT_RESULT_OK(file_contents);
@@ -148,25 +148,25 @@ TEST(util, is_dir) {
 
 TEST(util, mkdir_recursive) {
     TemporaryDir test_dir;
-    std::string path = android::base::StringPrintf("%s/three/directories/deep", test_dir.path);
+    std::string path = android::base::StrCat(test_dir.path, "/three/directories/deep");
     EXPECT_TRUE(mkdir_recursive(path, 0755));
-    std::string path1 = android::base::StringPrintf("%s/three", test_dir.path);
+    std::string path1 = android::base::StrCat(test_dir.path, "/three");
     EXPECT_TRUE(is_dir(path1.c_str()));
-    std::string path2 = android::base::StringPrintf("%s/three/directories", test_dir.path);
+    std::string path2 = android::base::StrCat(test_dir.path, "/three/directories");
     EXPECT_TRUE(is_dir(path1.c_str()));
-    std::string path3 = android::base::StringPrintf("%s/three/directories/deep", test_dir.path);
+    std::string path3 = android::base::StrCat(test_dir.path, "/three/directories/deep");
     EXPECT_TRUE(is_dir(path1.c_str()));
 }
 
 TEST(util, mkdir_recursive_extra_slashes) {
     TemporaryDir test_dir;
-    std::string path = android::base::StringPrintf("%s/three////directories/deep//", test_dir.path);
+    std::string path = android::base::StrCat(test_dir.path, "/three////directories/deep//");
     EXPECT_TRUE(mkdir_recursive(path, 0755));
-    std::string path1 = android::base::StringPrintf("%s/three", test_dir.path);
+    std::string path1 = android::base::StrCat(test_dir.path, "/three");
     EXPECT_TRUE(is_dir(path1.c_str()));
-    std::string path2 = android::base::StringPrintf("%s/three/directories", test_dir.path);
+    std::string path2 = android::base::StrCat(test_dir.path, "/three/directories");
     EXPECT_TRUE(is_dir(path1.c_str()));
-    std::string path3 = android::base::StringPrintf("%s/three/directories/deep", test_dir.path);
+    std::string path3 = android::base::StrCat(test_dir.path, "/three/directories/deep");
     EXPECT_TRUE(is_dir(path1.c_str()));
 }
 
