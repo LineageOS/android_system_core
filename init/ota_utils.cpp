@@ -18,16 +18,29 @@
 
 #include <android-base/file.h>
 #include <android-base/logging.h>
+#include <fs_mgr.h>
 
 namespace android {
 namespace init {
 
-bool AttemptingToBootNewSlot() {
+bool IsUnverifiedOtaInProgress() {
     std::string content;
     if (!android::base::ReadFileToString("/metadata/ota/state", &content)) {
         return false;
     }
     return content == "Unverified";
+}
+
+bool AttemptingToBootNewSlot() {
+    std::string source_slot;
+    if (!android::base::ReadFileToString("/metadata/ota/snapshot-boot", &source_slot)) {
+        return false;
+    }
+    std::string current_slot = fs_mgr_get_slot_suffix();
+    if (current_slot.empty() || source_slot == current_slot) {
+        return false;
+    }
+    return true;
 }
 
 }  // namespace init
