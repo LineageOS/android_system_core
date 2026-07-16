@@ -1351,6 +1351,8 @@ static void ExportKernelBootProps() {
         { "ro.boot.bootloader", "ro.bootloader", "unknown", },
         { "ro.boot.hardware",   "ro.hardware",   "unknown", },
         { "ro.boot.revision",   "ro.revision",   "0", },
+        { "ro.boot.product.model", "ro.product.model", UNSET, },
+        { "ro.boot.product.name", "ro.product.name", UNSET, },
 #ifdef OVERRIDE_FORCE_NORMAL_BOOT
 	{ "ro.boot.force_normal_boot", "ro.force_normal_boot", "0",},
 #endif
