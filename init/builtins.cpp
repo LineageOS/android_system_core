@@ -81,6 +81,7 @@
 #include "fscrypt_init_extensions.h"
 #include "init.h"
 #include "mount_namespace.h"
+#include "ota_utils.h"
 #include "parser.h"
 #include "property_service.h"
 #include "reboot.h"
@@ -151,7 +152,31 @@ inline ErrorIgnoreEnoent ErrnoErrorIgnoreEnoent() {
 static constexpr int kTpmClearedStatus = 1;
 static constexpr std::chrono::nanoseconds kCommandRetryTimeout = 5s;
 
+static std::string GetRebootReasonFromOptions(const std::vector<std::string>& options) {
+    std::string reboot_reason;
+    for (const auto& option : options) {
+        if (StartsWith(option, "--reason=")) {
+            if (!reboot_reason.empty()) {
+                reboot_reason += ",";
+            }
+            reboot_reason += option.substr(strlen("--reason="));
+        }
+    }
+    return reboot_reason;
+}
+
 static Result<void> reboot_into_recovery(const std::vector<std::string>& options) {
+    if (AttemptingToBootNewSlot()) {
+        LOG(ERROR) << "Encountered boot failure in unverified update, skipping recovery";
+
+        std::string reboot_reason = "reboot,unverified_ota";
+        if (std::string reason = GetRebootReasonFromOptions(options); !reason.empty()) {
+            reboot_reason += "," + reason;
+        }
+        trigger_shutdown(reboot_reason);
+        return {};
+    }
+
     LOG(ERROR) << "Rebooting into recovery";
     std::string err;
     if (!IsMicrodroid() && !write_bootloader_message(options, &err)) {

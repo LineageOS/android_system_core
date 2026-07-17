@@ -1082,7 +1082,7 @@ static void InstallSecondStageBootDebugHook() {
 }
 
 int SecondStageMain(int argc, char** argv) {
-    if (REBOOT_BOOTLOADER_ON_PANIC && !AttemptingToBootNewSlot()) {
+    if (REBOOT_BOOTLOADER_ON_PANIC && !IsUnverifiedOtaInProgress()) {
         InstallRebootSignalHandlers();
     }
 

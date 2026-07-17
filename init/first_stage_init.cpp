@@ -553,7 +553,7 @@ int FirstStageMain(int argc, char** argv) {
 
         if (!created_devices && !fsm->DoCreateDevices()) {
             LOG(FATAL) << "Failed to create devices required for first stage mount";
-        } else if (REBOOT_BOOTLOADER_ON_PANIC && !AttemptingToBootNewSlot()) {
+        } else if (REBOOT_BOOTLOADER_ON_PANIC && !IsUnverifiedOtaInProgress()) {
             InstallRebootSignalHandlers();
         }
 
