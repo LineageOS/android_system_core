@@ -16,6 +16,8 @@
 
 #include "selabel.h"
 
+#include <stdlib.h>
+
 #include <selinux/android.h>
 
 namespace android {
