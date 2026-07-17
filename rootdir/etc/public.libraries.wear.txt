@@ -22,6 +22,7 @@ libnativewindow.so
 libneuralnetworks.so
 libOpenMAXAL.so
 libOpenSLES.so
+libopenxr.so nopreload
 libRS.so
 libstdc++.so
 libsync.so
