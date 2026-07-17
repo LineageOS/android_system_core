@@ -7,6 +7,7 @@ service storageproxyd_desktop /system_ext/bin/storageproxyd.system \
     disabled
     user system
     group system
+    critical target=recovery
 
 service storageproxyd_desktop_ext /system_ext/bin/storageproxyd.system \
         --trusty_dev ${storageproxyd_system.trusty_ipc_dev:-/dev/trusty-ipc-dev0} \
@@ -18,6 +19,7 @@ service storageproxyd_desktop_ext /system_ext/bin/storageproxyd.system \
     disabled
     user system
     group system
+    critical target=recovery
 
 service rpmb_mock_init_system /system_ext/bin/rpmb_dev.desktop.system \
         --dev /mnt/secure_storage_rpmb_system/persist/RPMB_DATA --init --size 2048
