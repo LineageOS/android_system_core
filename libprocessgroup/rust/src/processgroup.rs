@@ -1,5 +1,5 @@
 //
-// Copyright (C) 2025 The Android Open-Source Project
+// Copyright (C) 2025-2026 The Android Open-Source Project
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -63,15 +63,59 @@ pub mod cgroup {
     ) -> Result<Option<String>, &'static str> {
         let mut path = String::new();
 
-        let err = super::inner::CgroupGetAttributePathForProcessRustBridge(
+        let ok = super::inner::CgroupGetAttributePathForProcessRustBridge(
             attr_name, uid, pid, &mut path,
         );
 
-        if err {
+        if !ok {
             Err("Failed to get attribute path for process")
         } else {
-            Ok(path.is_empty().then_some(path))
+            Ok((!path.is_empty()).then_some(path))
         }
+    }
+
+    /// Provides the path for an attribute in a specific cgroup, relative to the UID root.
+    pub fn get_relative_attribute_path_for_process(
+        attr_name: &str,
+        pid: libc::pid_t,
+    ) -> Result<Option<String>, &'static str> {
+        let mut path = String::new();
+
+        let ok = super::inner::CgroupGetRelativeAttributePathForProcessRustBridge(
+            attr_name, pid, &mut path,
+        );
+
+        if !ok {
+            Err("Failed to get relative attribute path for process")
+        } else {
+            Ok((!path.is_empty()).then_some(path))
+        }
+    }
+
+    /// Provides the path for an attribute in a specific cgroup, relative to the UID root.
+    pub fn get_relative_attribute_path_for_user(
+        attr_name: &str,
+    ) -> Result<Option<String>, &'static str> {
+        let mut path = String::new();
+
+        let ok =
+            super::inner::CgroupGetRelativeAttributePathForUserRustBridge(attr_name, &mut path);
+
+        if !ok {
+            Err("Failed to get relative attribute path for user")
+        } else {
+            Ok((!path.is_empty()).then_some(path))
+        }
+    }
+
+    /// Open a dir file descriptor for this uid and store in a static variable for the calling process.
+    pub fn open_attribute_path_for_user(uid: libc::uid_t) {
+        super::inner::CgroupOpenAttributePathForUser(uid);
+    }
+
+    /// Retrieve the file descriptor opened by open_attribute_path_for_user.
+    pub fn get_attribute_path_file_descriptor() -> i32 {
+        super::inner::CgroupGetAttributePathFileDescriptor()
     }
 }
 
@@ -127,6 +171,21 @@ mod inner {
             path: &mut String,
         ) -> bool;
 
+        fn CgroupGetRelativeAttributePathForProcessRustBridge(
+            attr_name: &str,
+            pid: i32,
+            path: &mut String,
+        ) -> bool;
+
+        fn CgroupGetRelativeAttributePathForUserRustBridge(
+            attr_name: &str,
+            path: &mut String,
+        ) -> bool;
+
+        fn CgroupOpenAttributePathForUser(uid: u32);
+
+        fn CgroupGetAttributePathFileDescriptor() -> i32;
+
         fn createProcessGroup(uid: u32, pid: i32, memControl: bool) -> i32;
 
         fn createCGroupForCloneInto(uid: u32, zygote_pid: i32, start_seq: u64) -> i32;
@@ -138,5 +197,49 @@ mod inner {
         fn SetProcessProfilesRustBridge(uid: u32, pid: i32, profiles: &[&str]) -> bool;
 
         fn SetTaskProfilesRustBridge(tid: i32, profiles: &[&str], use_fd_cache: bool) -> bool;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_get_relative_attribute_path_for_process() {
+        let res = cgroup::get_relative_attribute_path_for_process("MemLimit", 1);
+        assert!(res.is_ok());
+        let path = res.unwrap();
+        assert!(path.is_some());
+        let path = path.unwrap();
+        assert!(path.starts_with("pid_1/"));
+        assert!(path.ends_with("memory.max") || path.ends_with("memory.limit_in_bytes"));
+    }
+
+    #[test]
+    fn test_get_relative_attribute_path_for_user() {
+        let res = cgroup::get_relative_attribute_path_for_user("MemLimit");
+        assert!(res.is_ok());
+        let path = res.unwrap();
+        assert!(path.is_some());
+        let path = path.unwrap();
+        assert!(path == "memory.max" || path == "memory.limit_in_bytes");
+    }
+
+    #[test]
+    fn test_get_attribute_path_for_process() {
+        // SAFETY: libc::getuid() is always safe to call.
+        let uid = unsafe { libc::getuid() };
+        // SAFETY: libc::getpid() is always safe to call.
+        let pid = unsafe { libc::getpid() };
+        let res = cgroup::get_attribute_path_for_process("MemLimit", uid, pid);
+        match res {
+            Ok(Some(path)) => {
+                assert!(path.contains("memory.max") || path.contains("memory.limit_in_bytes"));
+            }
+            Ok(None) => {}
+            Err(e) => {
+                panic!("get_attribute_path_for_process failed: {}", e);
+            }
+        }
     }
 }
