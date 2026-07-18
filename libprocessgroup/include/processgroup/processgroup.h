@@ -36,6 +36,12 @@ bool CgroupGetAttributePathForTask(const std::string& attr_name, pid_t tid, std:
 bool CgroupGetAttributePathForProcess(std::string_view attr_name, uid_t uid, pid_t pid,
                                       std::string &path);
 bool CgroupGetAttributePathForUser(std::string_view attr_name, uid_t uid, std::string& path);
+// Provides the path for an attribute in a specific cgroup, relative to the UID root.
+// This is intended for use with the dir fd returned from CgroupGetAttributePathFileDescriptor()
+// where callers will want to access cgroup files via openat(2).
+bool CgroupGetRelativeAttributePathForProcess(std::string_view attr_name, pid_t pid,
+                                              std::string& path);
+bool CgroupGetRelativeAttributePathForUser(std::string_view attr_name, std::string& path);
 
 bool SetTaskProfiles(pid_t tid, const std::vector<std::string>& profiles,
                      bool use_fd_cache = false);
