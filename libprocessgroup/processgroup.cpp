@@ -1,5 +1,5 @@
 /*
- *  Copyright 2014 Google, Inc
+ *  Copyright 2014-2026 Google, Inc
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -187,6 +187,32 @@ bool CgroupGetAttributePathForUser(std::string_view attr_name, uid_t uid, std::s
         LOG(ERROR) << "Failed to find cgroup for uid " << uid;
         return false;
     }
+
+    return true;
+}
+
+bool CgroupGetRelativeAttributePathForProcess(std::string_view attr_name, pid_t pid,
+                                              std::string& path) {
+    const TaskProfiles& tp = TaskProfiles::GetInstance();
+    const IProfileAttribute* attr = tp.GetAttribute(attr_name);
+
+    if (attr == nullptr) {
+        return false;
+    }
+
+    path = StrCat("pid_", std::to_string(pid), "/", attr->file_name());
+    return true;
+}
+
+bool CgroupGetRelativeAttributePathForUser(std::string_view attr_name, std::string& path) {
+    const TaskProfiles& tp = TaskProfiles::GetInstance();
+    const IProfileAttribute* attr = tp.GetAttribute(attr_name);
+
+    if (attr == nullptr) {
+        return false;
+    }
+
+    path = attr->file_name();
 
     return true;
 }
