@@ -18,6 +18,7 @@
 #define _STORAGED_DISKSTATS_H_
 
 #include <stdint.h>
+#include <math.h>
 
 #include <aidl/android/hardware/health/IHealth.h>
 
