@@ -40,7 +40,7 @@ rust_binary {
     defaults: ["android.hardware.security.keymint-service.rust.trusty.default"],
     init_rc: ["android.hardware.security.keymint-service.rust.trusty.rc"],
     vintf_fragments: ["android.hardware.security.keymint-service.rust.trusty.xml"],
-    required: ["android.hardware.hardware_keystore_V5.xml"],
+    required: ["android.hardware.hardware_keystore.xml"],
     rustlibs: [
         "libkmr_hal",
         "libtrusty-rs",
