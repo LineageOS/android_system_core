@@ -23,13 +23,13 @@
 #include <unordered_map>
 #include <unordered_set>
 
-#include <android/content/pm/IPackageManagerNative.h>
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/macros.h>
 #include <android-base/parseint.h>
-#include <android-base/strings.h>
 #include <android-base/stringprintf.h>
+#include <android-base/strings.h>
+#include <android/content/pm/IPackageManagerNative.h>
 #include <binder/IServiceManager.h>
 #include <log/log_event_list.h>
 
@@ -47,29 +47,26 @@ namespace {
 bool refresh_uid_names;
 const char* UID_IO_STATS_PATH = "/proc/uid_io/stats";
 
-} // namepsace
+}  // namespace
 
-std::unordered_map<uint32_t, uid_info> uid_monitor::get_uid_io_stats()
-{
+std::unordered_map<uint32_t, uid_info> uid_monitor::get_uid_io_stats() {
     Mutex::Autolock _l(uidm_mutex_);
     return get_uid_io_stats_locked();
 };
 
 /* return true on parse success and false on failure */
-bool uid_info::parse_uid_io_stats(std::string&& s)
-{
+bool uid_info::parse_uid_io_stats(std::string&& s) {
     std::vector<std::string> fields = Split(s, " ");
-    if (fields.size() < 11 ||
-        !ParseUint(fields[0],  &uid) ||
-        !ParseUint(fields[1],  &io[FOREGROUND].rchar) ||
-        !ParseUint(fields[2],  &io[FOREGROUND].wchar) ||
-        !ParseUint(fields[3],  &io[FOREGROUND].read_bytes) ||
-        !ParseUint(fields[4],  &io[FOREGROUND].write_bytes) ||
-        !ParseUint(fields[5],  &io[BACKGROUND].rchar) ||
-        !ParseUint(fields[6],  &io[BACKGROUND].wchar) ||
-        !ParseUint(fields[7],  &io[BACKGROUND].read_bytes) ||
-        !ParseUint(fields[8],  &io[BACKGROUND].write_bytes) ||
-        !ParseUint(fields[9],  &io[FOREGROUND].fsync) ||
+    if (fields.size() < 11 || !ParseUint(fields[0], &uid) ||
+        !ParseUint(fields[1], &io[FOREGROUND].rchar) ||
+        !ParseUint(fields[2], &io[FOREGROUND].wchar) ||
+        !ParseUint(fields[3], &io[FOREGROUND].read_bytes) ||
+        !ParseUint(fields[4], &io[FOREGROUND].write_bytes) ||
+        !ParseUint(fields[5], &io[BACKGROUND].rchar) ||
+        !ParseUint(fields[6], &io[BACKGROUND].wchar) ||
+        !ParseUint(fields[7], &io[BACKGROUND].read_bytes) ||
+        !ParseUint(fields[8], &io[BACKGROUND].write_bytes) ||
+        !ParseUint(fields[9], &io[FOREGROUND].fsync) ||
         !ParseUint(fields[10], &io[BACKGROUND].fsync)) {
         LOG(WARNING) << "Invalid uid I/O stats: \"" << s << "\"";
         return false;
@@ -78,37 +75,32 @@ bool uid_info::parse_uid_io_stats(std::string&& s)
 }
 
 /* return true on parse success and false on failure */
-bool task_info::parse_task_io_stats(std::string&& s)
-{
+bool task_info::parse_task_io_stats(std::string&& s) {
     std::vector<std::string> fields = Split(s, ",");
     size_t size = fields.size();
-    if (size < 13 ||
-        !ParseInt(fields[size - 11],  &pid) ||
-        !ParseUint(fields[size - 10],  &io[FOREGROUND].rchar) ||
-        !ParseUint(fields[size - 9],  &io[FOREGROUND].wchar) ||
-        !ParseUint(fields[size - 8],  &io[FOREGROUND].read_bytes) ||
-        !ParseUint(fields[size - 7],  &io[FOREGROUND].write_bytes) ||
-        !ParseUint(fields[size - 6],  &io[BACKGROUND].rchar) ||
-        !ParseUint(fields[size - 5],  &io[BACKGROUND].wchar) ||
-        !ParseUint(fields[size - 4],  &io[BACKGROUND].read_bytes) ||
+    if (size < 13 || !ParseInt(fields[size - 11], &pid) ||
+        !ParseUint(fields[size - 10], &io[FOREGROUND].rchar) ||
+        !ParseUint(fields[size - 9], &io[FOREGROUND].wchar) ||
+        !ParseUint(fields[size - 8], &io[FOREGROUND].read_bytes) ||
+        !ParseUint(fields[size - 7], &io[FOREGROUND].write_bytes) ||
+        !ParseUint(fields[size - 6], &io[BACKGROUND].rchar) ||
+        !ParseUint(fields[size - 5], &io[BACKGROUND].wchar) ||
+        !ParseUint(fields[size - 4], &io[BACKGROUND].read_bytes) ||
         !ParseUint(fields[size - 3], &io[BACKGROUND].write_bytes) ||
         !ParseUint(fields[size - 2], &io[FOREGROUND].fsync) ||
         !ParseUint(fields[size - 1], &io[BACKGROUND].fsync)) {
         LOG(WARNING) << "Invalid task I/O stats: \"" << s << "\"";
         return false;
     }
-    comm = Join(std::vector<std::string>(
-                fields.begin() + 1, fields.end() - 11), ',');
+    comm = Join(std::vector<std::string>(fields.begin() + 1, fields.end() - 11), ',');
     return true;
 }
 
-bool io_usage::is_zero() const
-{
+bool io_usage::is_zero() const {
     for (int i = 0; i < IO_TYPES; i++) {
         for (int j = 0; j < UID_STATS; j++) {
             for (int k = 0; k < CHARGER_STATS; k++) {
-                if (bytes[i][j][k])
-                    return false;
+                if (bytes[i][j][k]) return false;
             }
         }
     }
@@ -117,8 +109,7 @@ bool io_usage::is_zero() const
 
 namespace {
 
-void get_uid_names(const vector<int>& uids, const vector<std::string*>& uid_names)
-{
+void get_uid_names(const vector<int>& uids, const vector<std::string*>& uid_names) {
     sp<IServiceManager> sm = defaultServiceManager();
     if (sm == NULL) {
         LOG(ERROR) << "defaultServiceManager failed";
@@ -148,10 +139,9 @@ void get_uid_names(const vector<int>& uids, const vector<std::string*>& uid_name
     refresh_uid_names = false;
 }
 
-} // namespace
+}  // namespace
 
-std::unordered_map<uint32_t, uid_info> uid_monitor::get_uid_io_stats_locked()
-{
+std::unordered_map<uint32_t, uid_info> uid_monitor::get_uid_io_stats_locked() {
     std::unordered_map<uint32_t, uid_info> uid_io_stats;
     std::string buffer;
     if (!ReadFileToString(UID_IO_STATS_PATH, &buffer)) {
@@ -170,8 +160,7 @@ std::unordered_map<uint32_t, uid_info> uid_monitor::get_uid_io_stats_locked()
         }
 
         if (io_stats[i].compare(0, 4, "task")) {
-            if (!u.parse_uid_io_stats(std::move(io_stats[i])))
-                continue;
+            if (!u.parse_uid_io_stats(std::move(io_stats[i]))) continue;
             uid_io_stats[u.uid] = u;
             uid_io_stats[u.uid].name = std::to_string(u.uid);
             uids.push_back(u.uid);
@@ -183,8 +172,7 @@ std::unordered_map<uint32_t, uid_info> uid_monitor::get_uid_io_stats_locked()
             }
         } else {
             task_info t;
-            if (!t.parse_task_io_stats(std::move(io_stats[i])))
-                continue;
+            if (!t.parse_task_io_stats(std::move(io_stats[i]))) continue;
             uid_io_stats[u.uid].tasks[t.pid] = t;
         }
     }
@@ -198,9 +186,7 @@ std::unordered_map<uint32_t, uid_info> uid_monitor::get_uid_io_stats_locked()
 
 namespace {
 
-inline size_t history_size(
-    const std::map<uint64_t, struct uid_records>& history)
-{
+inline size_t history_size(const std::map<uint64_t, struct uid_records>& history) {
     size_t count = 0;
     for (auto const& it : history) {
         count += it.second.entries.size();
@@ -208,10 +194,9 @@ inline size_t history_size(
     return count;
 }
 
-} // namespace
+}  // namespace
 
-void uid_monitor::add_records_locked(uint64_t curr_ts)
-{
+void uid_monitor::add_records_locked(uint64_t curr_ts) {
     // remove records more than 5 days old
     if (curr_ts > 5 * DAY_TO_SEC) {
         auto it = io_history_.lower_bound(curr_ts - 5 * DAY_TO_SEC);
@@ -226,8 +211,7 @@ void uid_monitor::add_records_locked(uint64_t curr_ts)
             record.ios.user_id = p.second.user_id;
             record.ios.uid_ios = p.second.uid_ios;
             for (const auto& p_task : p.second.task_ios) {
-                if (!p_task.second.is_zero())
-                    record.ios.task_ios[p_task.first] = p_task.second;
+                if (!p_task.second.is_zero()) record.ios.task_ios[p_task.first] = p_task.second;
             }
             new_records.entries.push_back(record);
         }
@@ -237,8 +221,7 @@ void uid_monitor::add_records_locked(uint64_t curr_ts)
     new_records.start_ts = start_ts_;
     start_ts_ = curr_ts;
 
-    if (new_records.entries.empty())
-      return;
+    if (new_records.entries.empty()) return;
 
     // make some room for new records
     maybe_shrink_history_for_items(new_records.entries.size());
@@ -255,9 +238,8 @@ void uid_monitor::maybe_shrink_history_for_items(size_t nitems) {
     }
 }
 
-std::map<uint64_t, struct uid_records> uid_monitor::dump(
-    double hours, uint64_t threshold, bool force_report)
-{
+std::map<uint64_t, struct uid_records> uid_monitor::dump(double hours, uint64_t threshold,
+                                                         bool force_report) {
     if (force_report) {
         report(nullptr);
     }
@@ -278,32 +260,29 @@ std::map<uint64_t, struct uid_records> uid_monitor::dump(
         for (const auto& rec : recs) {
             const io_usage& uid_usage = rec.ios.uid_ios;
             if (uid_usage.bytes[READ][FOREGROUND][CHARGER_ON] +
-                uid_usage.bytes[READ][FOREGROUND][CHARGER_OFF] +
-                uid_usage.bytes[READ][BACKGROUND][CHARGER_ON] +
-                uid_usage.bytes[READ][BACKGROUND][CHARGER_OFF] +
-                uid_usage.bytes[WRITE][FOREGROUND][CHARGER_ON] +
-                uid_usage.bytes[WRITE][FOREGROUND][CHARGER_OFF] +
-                uid_usage.bytes[WRITE][BACKGROUND][CHARGER_ON] +
-                uid_usage.bytes[WRITE][BACKGROUND][CHARGER_OFF] > threshold) {
+                        uid_usage.bytes[READ][FOREGROUND][CHARGER_OFF] +
+                        uid_usage.bytes[READ][BACKGROUND][CHARGER_ON] +
+                        uid_usage.bytes[READ][BACKGROUND][CHARGER_OFF] +
+                        uid_usage.bytes[WRITE][FOREGROUND][CHARGER_ON] +
+                        uid_usage.bytes[WRITE][FOREGROUND][CHARGER_OFF] +
+                        uid_usage.bytes[WRITE][BACKGROUND][CHARGER_ON] +
+                        uid_usage.bytes[WRITE][BACKGROUND][CHARGER_OFF] >
+                threshold) {
                 filtered.entries.push_back(rec);
             }
         }
 
-        if (filtered.entries.empty())
-            continue;
+        if (filtered.entries.empty()) continue;
 
         filtered.start_ts = it->second.start_ts;
-        dump_records.insert(
-            std::pair<uint64_t, struct uid_records>(it->first, filtered));
+        dump_records.insert(std::pair<uint64_t, struct uid_records>(it->first, filtered));
     }
 
     return dump_records;
 }
 
-void uid_monitor::update_curr_io_stats_locked()
-{
-    std::unordered_map<uint32_t, uid_info> uid_io_stats =
-        get_uid_io_stats_locked();
+void uid_monitor::update_curr_io_stats_locked() {
+    std::unordered_map<uint32_t, uid_info> uid_io_stats = get_uid_io_stats_locked();
     if (uid_io_stats.empty()) {
         return;
     }
@@ -318,53 +297,54 @@ void uid_monitor::update_curr_io_stats_locked()
         usage.user_id = multiuser_get_user_id(uid.uid);
 
         int64_t fg_rd_delta = uid.io[FOREGROUND].read_bytes -
-            last_uid_io_stats_[uid.uid].io[FOREGROUND].read_bytes;
+                              last_uid_io_stats_[uid.uid].io[FOREGROUND].read_bytes;
         int64_t bg_rd_delta = uid.io[BACKGROUND].read_bytes -
-            last_uid_io_stats_[uid.uid].io[BACKGROUND].read_bytes;
+                              last_uid_io_stats_[uid.uid].io[BACKGROUND].read_bytes;
         int64_t fg_wr_delta = uid.io[FOREGROUND].write_bytes -
-            last_uid_io_stats_[uid.uid].io[FOREGROUND].write_bytes;
+                              last_uid_io_stats_[uid.uid].io[FOREGROUND].write_bytes;
         int64_t bg_wr_delta = uid.io[BACKGROUND].write_bytes -
-            last_uid_io_stats_[uid.uid].io[BACKGROUND].write_bytes;
+                              last_uid_io_stats_[uid.uid].io[BACKGROUND].write_bytes;
 
-        usage.uid_ios.bytes[READ][FOREGROUND][charger_stat_] +=
-            (fg_rd_delta < 0) ? 0 : fg_rd_delta;
-        usage.uid_ios.bytes[READ][BACKGROUND][charger_stat_] +=
-            (bg_rd_delta < 0) ? 0 : bg_rd_delta;
+        usage.uid_ios.bytes[READ][FOREGROUND][charger_stat_] += (fg_rd_delta < 0) ? 0 : fg_rd_delta;
+        usage.uid_ios.bytes[READ][BACKGROUND][charger_stat_] += (bg_rd_delta < 0) ? 0 : bg_rd_delta;
         usage.uid_ios.bytes[WRITE][FOREGROUND][charger_stat_] +=
-            (fg_wr_delta < 0) ? 0 : fg_wr_delta;
+                (fg_wr_delta < 0) ? 0 : fg_wr_delta;
         usage.uid_ios.bytes[WRITE][BACKGROUND][charger_stat_] +=
-            (bg_wr_delta < 0) ? 0 : bg_wr_delta;
+                (bg_wr_delta < 0) ? 0 : bg_wr_delta;
 
         for (const auto& task_it : uid.tasks) {
             const task_info& task = task_it.second;
             const pid_t pid = task_it.first;
             const std::string& comm = task_it.second.comm;
-            int64_t task_fg_rd_delta = task.io[FOREGROUND].read_bytes -
-                last_uid_io_stats_[uid.uid].tasks[pid].io[FOREGROUND].read_bytes;
-            int64_t task_bg_rd_delta = task.io[BACKGROUND].read_bytes -
-                last_uid_io_stats_[uid.uid].tasks[pid].io[BACKGROUND].read_bytes;
-            int64_t task_fg_wr_delta = task.io[FOREGROUND].write_bytes -
-                last_uid_io_stats_[uid.uid].tasks[pid].io[FOREGROUND].write_bytes;
-            int64_t task_bg_wr_delta = task.io[BACKGROUND].write_bytes -
-                last_uid_io_stats_[uid.uid].tasks[pid].io[BACKGROUND].write_bytes;
+            int64_t task_fg_rd_delta =
+                    task.io[FOREGROUND].read_bytes -
+                    last_uid_io_stats_[uid.uid].tasks[pid].io[FOREGROUND].read_bytes;
+            int64_t task_bg_rd_delta =
+                    task.io[BACKGROUND].read_bytes -
+                    last_uid_io_stats_[uid.uid].tasks[pid].io[BACKGROUND].read_bytes;
+            int64_t task_fg_wr_delta =
+                    task.io[FOREGROUND].write_bytes -
+                    last_uid_io_stats_[uid.uid].tasks[pid].io[FOREGROUND].write_bytes;
+            int64_t task_bg_wr_delta =
+                    task.io[BACKGROUND].write_bytes -
+                    last_uid_io_stats_[uid.uid].tasks[pid].io[BACKGROUND].write_bytes;
 
             io_usage& task_usage = usage.task_ios[comm];
             task_usage.bytes[READ][FOREGROUND][charger_stat_] +=
-                (task_fg_rd_delta < 0) ? 0 : task_fg_rd_delta;
+                    (task_fg_rd_delta < 0) ? 0 : task_fg_rd_delta;
             task_usage.bytes[READ][BACKGROUND][charger_stat_] +=
-                (task_bg_rd_delta < 0) ? 0 : task_bg_rd_delta;
+                    (task_bg_rd_delta < 0) ? 0 : task_bg_rd_delta;
             task_usage.bytes[WRITE][FOREGROUND][charger_stat_] +=
-                (task_fg_wr_delta < 0) ? 0 : task_fg_wr_delta;
+                    (task_fg_wr_delta < 0) ? 0 : task_fg_wr_delta;
             task_usage.bytes[WRITE][BACKGROUND][charger_stat_] +=
-                (task_bg_wr_delta < 0) ? 0 : task_bg_wr_delta;
+                    (task_bg_wr_delta < 0) ? 0 : task_bg_wr_delta;
         }
     }
 
     last_uid_io_stats_ = uid_io_stats;
 }
 
-void uid_monitor::report(unordered_map<int, StoragedProto>* protos)
-{
+void uid_monitor::report(unordered_map<int, StoragedProto>* protos) {
     if (!enabled()) return;
 
     Mutex::Autolock _l(uidm_mutex_);
@@ -379,8 +359,7 @@ void uid_monitor::report(unordered_map<int, StoragedProto>* protos)
 
 namespace {
 
-void set_io_usage_proto(IOUsage* usage_proto, const io_usage& usage)
-{
+void set_io_usage_proto(IOUsage* usage_proto, const io_usage& usage) {
     usage_proto->set_rd_fg_chg_on(usage.bytes[READ][FOREGROUND][CHARGER_ON]);
     usage_proto->set_rd_fg_chg_off(usage.bytes[READ][FOREGROUND][CHARGER_OFF]);
     usage_proto->set_rd_bg_chg_on(usage.bytes[READ][BACKGROUND][CHARGER_ON]);
@@ -391,8 +370,7 @@ void set_io_usage_proto(IOUsage* usage_proto, const io_usage& usage)
     usage_proto->set_wr_bg_chg_off(usage.bytes[WRITE][BACKGROUND][CHARGER_OFF]);
 }
 
-void get_io_usage_proto(io_usage* usage, const IOUsage& io_proto)
-{
+void get_io_usage_proto(io_usage* usage, const IOUsage& io_proto) {
     usage->bytes[READ][FOREGROUND][CHARGER_ON] = io_proto.rd_fg_chg_on();
     usage->bytes[READ][FOREGROUND][CHARGER_OFF] = io_proto.rd_fg_chg_off();
     usage->bytes[READ][BACKGROUND][CHARGER_ON] = io_proto.rd_bg_chg_on();
@@ -403,10 +381,9 @@ void get_io_usage_proto(io_usage* usage, const IOUsage& io_proto)
     usage->bytes[WRITE][BACKGROUND][CHARGER_OFF] = io_proto.wr_bg_chg_off();
 }
 
-} // namespace
+}  // namespace
 
-void uid_monitor::update_uid_io_proto(unordered_map<int, StoragedProto>* protos)
-{
+void uid_monitor::update_uid_io_proto(unordered_map<int, StoragedProto>* protos) {
     for (const auto& item : io_history_) {
         const uint64_t& end_ts = item.first;
         const struct uid_records& recs = item.second;
@@ -416,8 +393,7 @@ void uid_monitor::update_uid_io_proto(unordered_map<int, StoragedProto>* protos)
             userid_t user_id = entry.ios.user_id;
             UidIOItem* item_proto = user_items[user_id];
             if (item_proto == nullptr) {
-                item_proto = (*protos)[user_id].mutable_uid_io_usage()
-                             ->add_uid_io_items();
+                item_proto = (*protos)[user_id].mutable_uid_io_usage()->add_uid_io_items();
                 user_items[user_id] = item_proto;
             }
             item_proto->set_end_ts(end_ts);
@@ -445,20 +421,18 @@ void uid_monitor::update_uid_io_proto(unordered_map<int, StoragedProto>* protos)
     }
 }
 
-void uid_monitor::clear_user_history(userid_t user_id)
-{
+void uid_monitor::clear_user_history(userid_t user_id) {
     Mutex::Autolock _l(uidm_mutex_);
 
     for (auto& item : io_history_) {
         vector<uid_record>* entries = &item.second.entries;
         entries->erase(
-            remove_if(entries->begin(), entries->end(),
-                [user_id](const uid_record& rec) {
-                    return rec.ios.user_id == user_id;}),
-            entries->end());
+                remove_if(entries->begin(), entries->end(),
+                          [user_id](const uid_record& rec) { return rec.ios.user_id == user_id; }),
+                entries->end());
     }
 
-    for (auto it = io_history_.begin(); it != io_history_.end(); ) {
+    for (auto it = io_history_.begin(); it != io_history_.end();) {
         if (it->second.entries.empty()) {
             it = io_history_.erase(it);
         } else {
@@ -467,8 +441,7 @@ void uid_monitor::clear_user_history(userid_t user_id)
     }
 }
 
-void uid_monitor::load_uid_io_proto(userid_t user_id, const UidIOUsage& uid_io_proto)
-{
+void uid_monitor::load_uid_io_proto(userid_t user_id, const UidIOUsage& uid_io_proto) {
     if (!enabled()) return;
 
     Mutex::Autolock _l(uidm_mutex_);
@@ -500,9 +473,8 @@ void uid_monitor::load_uid_io_proto(userid_t user_id, const UidIOUsage& uid_io_p
             get_io_usage_proto(&record.ios.uid_ios, rec_proto.uid_io());
 
             for (const auto& task_io_proto : rec_proto.task_io()) {
-                get_io_usage_proto(
-                    &record.ios.task_ios[task_io_proto.task_name()],
-                    task_io_proto.ios());
+                get_io_usage_proto(&record.ios.task_ios[task_io_proto.task_name()],
+                                   task_io_proto.ios());
             }
             recs->entries.push_back(record);
         }
@@ -515,8 +487,7 @@ void uid_monitor::load_uid_io_proto(userid_t user_id, const UidIOUsage& uid_io_p
     }
 }
 
-void uid_monitor::set_charger_state(charger_stat_t stat)
-{
+void uid_monitor::set_charger_state(charger_stat_t stat) {
     Mutex::Autolock _l(uidm_mutex_);
 
     if (charger_stat_ == stat) {
@@ -527,14 +498,11 @@ void uid_monitor::set_charger_state(charger_stat_t stat)
     charger_stat_ = stat;
 }
 
-void uid_monitor::init(charger_stat_t stat)
-{
+void uid_monitor::init(charger_stat_t stat) {
     charger_stat_ = stat;
 
     start_ts_ = time(NULL);
     last_uid_io_stats_ = get_uid_io_stats();
 }
 
-uid_monitor::uid_monitor()
-    : enabled_(!access(UID_IO_STATS_PATH, R_OK)) {
-}
+uid_monitor::uid_monitor() : enabled_(!access(UID_IO_STATS_PATH, R_OK)) {}

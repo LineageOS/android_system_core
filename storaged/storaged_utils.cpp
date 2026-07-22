@@ -61,7 +61,7 @@ bool cmp_uid_info(const UidInfo& l, const UidInfo& r) {
     return l.name < r.name;
 }
 
-void sort_running_uids_info(std::vector<UidInfo> &uids) {
+void sort_running_uids_info(std::vector<UidInfo>& uids) {
     std::sort(uids.begin(), uids.end(), cmp_uid_info);
 }
 
@@ -71,21 +71,20 @@ void log_console_running_uids_info(const std::vector<UidInfo>& uids, bool flag_d
            "bg_rchar bg_wchar bg_rbytes bg_wbytes fg_fsync bg_fsync\n");
 
     for (const auto& uid : uids) {
-        printf("%s %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64
-                " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
-            uid.name.c_str(),
-            uid.io[0].rchar, uid.io[0].wchar, uid.io[0].read_bytes, uid.io[0].write_bytes,
-            uid.io[1].rchar, uid.io[1].wchar, uid.io[1].read_bytes, uid.io[1].write_bytes,
-            uid.io[0].fsync, uid.io[1].fsync);
+        printf("%s %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64
+               " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
+               uid.name.c_str(), uid.io[0].rchar, uid.io[0].wchar, uid.io[0].read_bytes,
+               uid.io[0].write_bytes, uid.io[1].rchar, uid.io[1].wchar, uid.io[1].read_bytes,
+               uid.io[1].write_bytes, uid.io[0].fsync, uid.io[1].fsync);
         if (flag_dump_task) {
             for (const auto& task_it : uid.tasks) {
                 const task_info& task = task_it.second;
-                printf("-> %s %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64
-                        " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
-                    task.comm.c_str(),
-                    task.io[0].rchar, task.io[0].wchar, task.io[0].read_bytes, task.io[0].write_bytes,
-                    task.io[1].rchar, task.io[1].wchar, task.io[1].read_bytes, task.io[1].write_bytes,
-                    task.io[0].fsync, task.io[1].fsync);
+                printf("-> %s %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64
+                       " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
+                       task.comm.c_str(), task.io[0].rchar, task.io[0].wchar, task.io[0].read_bytes,
+                       task.io[0].write_bytes, task.io[1].rchar, task.io[1].wchar,
+                       task.io[1].read_bytes, task.io[1].write_bytes, task.io[0].fsync,
+                       task.io[1].fsync);
             }
         }
     }
@@ -94,9 +93,7 @@ void log_console_running_uids_info(const std::vector<UidInfo>& uids, bool flag_d
 
 void log_console_perf_history(const vector<int>& perf_history) {
     if (perf_history.size() < 3 ||
-        perf_history.size() != perf_history[0] +
-                               perf_history[1] +
-                               perf_history[2] + (size_t)3) {
+        perf_history.size() != perf_history[0] + perf_history[1] + perf_history[2] + (size_t)3) {
         return;
     }
 
