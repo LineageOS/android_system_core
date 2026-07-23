@@ -28,12 +28,15 @@
 #include <unistd.h>
 
 #include <android-base/logging.h>
+#include <android-base/strings.h>
 #include <processgroup/cgroup_descriptor.h>
 #include <processgroup/processgroup.h>
 #include <processgroup/setup.h>
 #include <processgroup/util.h>
 
 #include "../internal.h"
+
+using android::base::StrCat;
 
 static bool ChangeDirModeAndOwner(const std::string& path, mode_t mode, const std::string& uid,
                                   const std::string& gid, bool permissive_mode = false) {
@@ -73,7 +76,7 @@ static bool ChangeDirModeAndOwner(const std::string& path, mode_t mode, const st
             continue;
         }
 
-        std::string file_path = path + "/" + dir_entry->d_name;
+        std::string file_path = StrCat(path, "/", dir_entry->d_name);
 
         if (pw_uid != -1 && lchown(file_path.c_str(), pw_uid, gr_gid) < 0) {
             PLOG(ERROR) << "lchown() failed for " << file_path;
@@ -302,8 +305,8 @@ bool CgroupSetup() {
                                                : it->second.controller()->path();
 
     LOG(INFO) << "Using system/app isolation under: " << cgroup_v2_root;
-    if (!CreateV2SubHierarchy(cgroup_v2_root + "/apps", descriptors) ||
-        !CreateV2SubHierarchy(cgroup_v2_root + "/system", descriptors)) {
+    if (!CreateV2SubHierarchy(StrCat(cgroup_v2_root, "/apps"), descriptors) ||
+        !CreateV2SubHierarchy(StrCat(cgroup_v2_root, "/system"), descriptors)) {
         return false;
     }
 
