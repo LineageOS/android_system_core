@@ -24,7 +24,7 @@ cc_library_headers {
         "//apex_available:platform",
         "//apex_available:anyapex",
     ],
-    min_sdk_version: "29",
+    min_sdk_version: "30",
 }
 
 cc_library {
@@ -63,7 +63,7 @@ cc_library {
         "//apex_available:platform",
         "//apex_available:anyapex",
     ],
-    min_sdk_version: "29",
+    min_sdk_version: "30",
     multilib: {
         lib32: {
             version_script: "libprocessgroup.32bit.map",
