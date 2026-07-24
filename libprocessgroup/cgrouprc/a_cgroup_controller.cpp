@@ -34,10 +34,10 @@ uint32_t ACgroupController_getFlags(const ACgroupController* controller) {
 
 const char* ACgroupController_getName(const ACgroupController* controller) {
     CHECK(controller != nullptr);
-    return controller->name();
+    return controller->name().c_str();
 }
 
 const char* ACgroupController_getPath(const ACgroupController* controller) {
     CHECK(controller != nullptr);
-    return controller->path();
+    return controller->path().c_str();
 }

@@ -201,7 +201,7 @@ bool ReadDescriptors(CgroupDescriptorMap* descriptors) {
     // check for v2 activation status
     const auto cgv2_it = descriptors->find(CGROUPV2_HIERARCHY_NAME_INTERNAL);
     if (cgv2_it != descriptors->end()) {
-        const std::string v2_path = cgv2_it->second.controller()->path();
+        const std::string& v2_path = cgv2_it->second.controller()->path();
         if (mounts->v2Mounts.contains(v2_path)) {
             cgv2_it->second.set_mounted(true);
 

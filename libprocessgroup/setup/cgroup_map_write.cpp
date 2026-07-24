@@ -146,10 +146,10 @@ static bool MountV2CgroupController(CgroupDescriptor& descriptor) {
     // 8a931f801340 ("mm: memcontrol: recursive memory.low protection"; v5.7). Try first to
     // mount with that option enabled. If mounting fails because the kernel is too old,
     // retry without that mount option.
-    if (mount("none", controller->path(), "cgroup2", MS_NODEV | MS_NOEXEC | MS_NOSUID,
+    if (mount("none", controller->path().c_str(), "cgroup2", MS_NODEV | MS_NOEXEC | MS_NOSUID,
               "memory_recursiveprot") < 0) {
         LOG(INFO) << "Mounting memcg with memory_recursiveprot failed. Retrying without.";
-        if (mount("none", controller->path(), "cgroup2", MS_NODEV | MS_NOEXEC | MS_NOSUID,
+        if (mount("none", controller->path().c_str(), "cgroup2", MS_NODEV | MS_NOEXEC | MS_NOSUID,
                   nullptr) < 0) {
             PLOG(ERROR) << "Failed to mount cgroup v2";
             return IsOptionalController(controller);
@@ -194,7 +194,7 @@ static bool MountV1CgroupController(CgroupDescriptor& descriptor) {
 
     std::string options = controller->name();
 
-    if (!strcmp(controller->name(), "cpuset")) {
+    if (controller->name() == "cpuset") {
         // Android depends on the noprefix option for cpuset so that cgroupfs files are not prefixed
         // with the controller name. For example /dev/cpuset/cpus instead of
         //                                       /dev/cpuset/cpuset.cpus.
@@ -203,7 +203,7 @@ static bool MountV1CgroupController(CgroupDescriptor& descriptor) {
         options += ",noprefix,cpuset_v2_mode";
     }
 
-    if (mount("none", controller->path(), "cgroup", MS_NODEV | MS_NOEXEC | MS_NOSUID,
+    if (mount("none", controller->path().c_str(), "cgroup", MS_NODEV | MS_NOEXEC | MS_NOSUID,
               options.c_str())) {
         if (IsOptionalController(controller)) {
             PLOG(INFO) << "Failed to mount optional controller " << controller->name();
@@ -300,7 +300,7 @@ bool CgroupSetup() {
     }
 
     const auto it = descriptors.find(CGROUPV2_HIERARCHY_NAME);
-    const std::string cgroup_v2_root = (it == descriptors.end())
+    const std::string_view cgroup_v2_root = (it == descriptors.end())
                                                ? CGROUP_V2_ROOT_DEFAULT
                                                : it->second.controller()->path();
 

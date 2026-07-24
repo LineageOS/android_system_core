@@ -29,17 +29,14 @@ struct CgroupController {
 
     uint32_t version() const;
     uint32_t flags() const;
-    const char* name() const;
-    const char* path() const;
+    const std::string& name() const;
+    const std::string& path() const;
 
     void set_flags(uint32_t flags);
 
   private:
-    static constexpr size_t CGROUP_NAME_BUF_SZ = 16;
-    static constexpr size_t CGROUP_PATH_BUF_SZ = 32;
-
     uint32_t version_ = 0;
     uint32_t flags_ = 0;
-    char name_[CGROUP_NAME_BUF_SZ] = {};
-    char path_[CGROUP_PATH_BUF_SZ] = {};
+    std::string name_;
+    std::string path_;
 };

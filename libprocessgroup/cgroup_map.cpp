@@ -42,12 +42,12 @@ uint32_t CgroupControllerWrapper::version() const {
     return controller_->version();
 }
 
-const char* CgroupControllerWrapper::name() const {
+std::string_view CgroupControllerWrapper::name() const {
     CHECK(HasValue());
     return controller_->name();
 }
 
-const char* CgroupControllerWrapper::path() const {
+std::string_view CgroupControllerWrapper::path() const {
     CHECK(HasValue());
     return controller_->path();
 }

@@ -369,9 +369,8 @@ bool SetCgroupAction::AddTidToCgroup(pid_t tid, int fd, ResourceCacheType cache_
         return true;
     }
 
-    const char* controller_name = controller()->name();
     // ENOSPC is returned when cpuset cgroup that we are joining has no online cpus
-    if (errno == ENOSPC && !strcmp(controller_name, "cpuset")) {
+    if (errno == ENOSPC && controller()->name() == "cpuset") {
         // This is an abnormal case happening only in testing, so report it only once
         static bool empty_cpuset_reported = false;
 
@@ -1180,7 +1179,8 @@ bool TaskProfiles::Load(const CgroupMap& cg_map, const std::string& file_name) {
                 }
 
                 const CompactMemcgAction::Type type = it->second;
-                profile->Add(std::make_unique<CompactMemcgAction>(type, controller.path()));
+                profile->Add(std::make_unique<CompactMemcgAction>(
+                        type, std::string(controller.path())));
             } else {
                 LOG(WARNING) << "Unknown profile action: " << action_name;
             }
