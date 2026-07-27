@@ -327,7 +327,9 @@ static bool isIsolatedUid(uid_t uid) {
 }
 // LINT.ThenChange(//frameworks/base/core/java/android/os/Process.java:isIsolatedUid)
 
-static int RemoveCgroup(std::string_view cgroup, uid_t uid, pid_t pid, bool v2_path) {
+static int RemoveCgroup(std::string_view cgroup, uid_t uid, pid_t pid, bool v2_path,
+                        bool& uid_failed) {
+    uid_failed = false;
     auto path = GetCgroupPath(cgroup, uid, pid, v2_path);
     int ret = TEMP_FAILURE_RETRY(rmdir(path.c_str()));
     if (ret) {
@@ -343,8 +345,12 @@ static int RemoveCgroup(std::string_view cgroup, uid_t uid, pid_t pid, bool v2_p
         // so free up the kernel resources for the UID level cgroup.
         path = BuildCgroupUidDirPath(cgroup, uid, v2_path);
         ret = TEMP_FAILURE_RETRY(rmdir(path.c_str()));
-        if (ret) PLOG(WARNING) << "Unable to remove cgroup " << path;
-        else LOG(INFO) << "Removed cgroup " << path;
+        if (ret) {
+            PLOG(ERROR) << "Unable to remove cgroup " << path;
+            uid_failed = true;
+        } else {
+            LOG(INFO) << "Removed cgroup " << path;
+        }
     }
 
     return ret;
@@ -712,6 +718,7 @@ int KillProcessGroup(
     // contention, and the amount of work that needs to be done in do_exit for each process
     // determines how long this will take.
     int ret;
+    bool uid_failed = false;
     do {
         populated_status populated;
         while ((populated = cgroupIsPopulated(events_fd.get())) == populated_status::populated &&
@@ -760,7 +767,8 @@ int KillProcessGroup(
             reclaim.ExecuteForProcess(uid, initialPid);
         }
 
-        ret = RemoveCgroup(hierarchy_root_path, uid, initialPid, true);
+        uid_failed = false;
+        ret = RemoveCgroup(hierarchy_root_path, uid, initialPid, true, uid_failed);
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -768,18 +776,24 @@ int KillProcessGroup(
             // This per-application memcg v1 case should eventually be removed after migration to
             // memcg v2.
             std::string memcg_apps_path;
-            if (CgroupGetMemcgAppsPath(&memcg_apps_path) &&
-                (ret = RemoveCgroup(memcg_apps_path, uid, initialPid, false)) < 0) {
-                const auto memcg_v1_cgroup_path =
-                        GetCgroupPath(memcg_apps_path, uid, initialPid, false);
-                PLOG(ERROR) << "Unable to remove memcg v1 cgroup " << memcg_v1_cgroup_path;
+            bool memcg_uid_failed = false;
+            if (CgroupGetMemcgAppsPath(&memcg_apps_path)) {
+                int memcg_ret = RemoveCgroup(memcg_apps_path, uid, initialPid, false,
+                                             memcg_uid_failed);
+                if (memcg_ret < 0) {
+                    const auto memcg_v1_cgroup_path =
+                            GetCgroupPath(memcg_apps_path, uid, initialPid, false);
+                    PLOG(ERROR) << "Unable to remove memcg v1 cgroup " << memcg_v1_cgroup_path;
+                    ret = memcg_ret;
+                    uid_failed |= memcg_uid_failed;
+                }
             }
         }
 #pragma clang diagnostic pop
 
         if (once) break;
         if (std::chrono::steady_clock::now() >= until) break;
-    } while (ret && errno == EBUSY);
+    } while (ret && errno == EBUSY && !uid_failed);
 
     return ret;
 }
