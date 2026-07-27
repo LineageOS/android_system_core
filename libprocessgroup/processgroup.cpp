@@ -60,6 +60,7 @@ using namespace std::chrono_literals;
 #define PROCESSGROUP_CGROUP_EVENTS_FILE "cgroup.events"
 #define PROCESSGROUP_CGROUP_MEMORY_EVENTS_FILE "memory.events"
 #define PROCESSGROUP_CGROUP_MEMORY_CURRENT_FILE "memory.current"
+#define PROCESSGROUP_CGROUP_MEMORY_STAT_FILE "memory.stat"
 
 bool CgroupsAvailable() {
     static bool cgroups_available = access("/proc/cgroups", F_OK) == 0;
@@ -481,7 +482,8 @@ static bool MkdirAndChown(const std::string& path, mode_t mode, uid_t uid, gid_t
         uid_t uid_to_set = uid;
         if (!skip_owner_chown &&
             (!strcmp(PROCESSGROUP_CGROUP_MEMORY_EVENTS_FILE, dir_entry->d_name) ||
-             !strcmp(PROCESSGROUP_CGROUP_MEMORY_CURRENT_FILE, dir_entry->d_name))) {
+             !strcmp(PROCESSGROUP_CGROUP_MEMORY_CURRENT_FILE, dir_entry->d_name) ||
+             !strcmp(PROCESSGROUP_CGROUP_MEMORY_STAT_FILE, dir_entry->d_name))) {
             uid_to_set = app_uid;
         }
 
