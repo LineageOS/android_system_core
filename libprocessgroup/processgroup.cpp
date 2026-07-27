@@ -286,6 +286,20 @@ bool SetUserProfiles(uid_t uid, const std::vector<std::string>& profiles) {
                                                        false);
 }
 
+// LINT.IfChange(isIsolatedUid)
+static bool isIsolatedUid(uid_t uid) {
+    // Extract the base App ID by stripping away the user ID offset
+    uid_t app_id = uid % AID_USER_OFFSET;
+
+    // Check if it falls in the regular isolated sandbox range
+    if (app_id >= AID_ISOLATED_START && app_id <= AID_ISOLATED_END) {
+        return true;
+    }
+
+    return false;
+}
+// LINT.ThenChange(//frameworks/base/core/java/android/os/Process.java:isIsolatedUid)
+
 static int RemoveCgroup(std::string_view cgroup, uid_t uid, pid_t pid, bool v2_path) {
     auto path = GetCgroupPath(cgroup, uid, pid, v2_path);
     int ret = TEMP_FAILURE_RETRY(rmdir(path.c_str()));
@@ -297,7 +311,7 @@ static int RemoveCgroup(std::string_view cgroup, uid_t uid, pid_t pid, bool v2_p
         LOG(INFO) << "Removed cgroup " << path;
     }
 
-    if (uid >= AID_ISOLATED_START && uid <= AID_ISOLATED_END) {
+    if (isIsolatedUid(uid)) {
         // Isolated UIDs are unlikely to be reused soon after removal,
         // so free up the kernel resources for the UID level cgroup.
         path = BuildCgroupUidDirPath(cgroup, uid, v2_path);
@@ -400,18 +414,6 @@ void removeAllEmptyProcessGroups() {
             }
         }
     }
-}
-
-static bool isIsolatedUid(uid_t uid) {
-    // Extract the base App ID by stripping away the user ID offset
-    uid_t app_id = uid % AID_USER_OFFSET;
-
-    // Check if it falls in the regular isolated sandbox range
-    if (app_id >= AID_ISOLATED_START && app_id <= AID_ISOLATED_END) {
-        return true;
-    }
-
-    return false;
 }
 
 /**
