@@ -60,6 +60,7 @@ using namespace std::chrono_literals;
 #define PROCESSGROUP_CGROUP_EVENTS_FILE "cgroup.events"
 #define PROCESSGROUP_CGROUP_MEMORY_EVENTS_FILE "memory.events"
 #define PROCESSGROUP_CGROUP_MEMORY_CURRENT_FILE "memory.current"
+#define PROCESSGROUP_CGROUP_MEMORY_STAT_FILE "memory.stat"
 
 bool CgroupsAvailable() {
     static bool cgroups_available = access("/proc/cgroups", F_OK) == 0;
@@ -312,6 +313,20 @@ bool SetUserProfiles(uid_t uid, const std::vector<std::string>& profiles) {
                                                        false);
 }
 
+// LINT.IfChange(isIsolatedUid)
+static bool isIsolatedUid(uid_t uid) {
+    // Extract the base App ID by stripping away the user ID offset
+    uid_t app_id = uid % AID_USER_OFFSET;
+
+    // Check if it falls in the regular isolated sandbox range
+    if (app_id >= AID_ISOLATED_START && app_id <= AID_ISOLATED_END) {
+        return true;
+    }
+
+    return false;
+}
+// LINT.ThenChange(//frameworks/base/core/java/android/os/Process.java:isIsolatedUid)
+
 static int RemoveCgroup(std::string_view cgroup, uid_t uid, pid_t pid, bool v2_path) {
     auto path = GetCgroupPath(cgroup, uid, pid, v2_path);
     int ret = TEMP_FAILURE_RETRY(rmdir(path.c_str()));
@@ -323,7 +338,7 @@ static int RemoveCgroup(std::string_view cgroup, uid_t uid, pid_t pid, bool v2_p
         LOG(INFO) << "Removed cgroup " << path;
     }
 
-    if (uid >= AID_ISOLATED_START && uid <= AID_ISOLATED_END) {
+    if (isIsolatedUid(uid)) {
         // Isolated UIDs are unlikely to be reused soon after removal,
         // so free up the kernel resources for the UID level cgroup.
         path = BuildCgroupUidDirPath(cgroup, uid, v2_path);
@@ -428,18 +443,6 @@ void removeAllEmptyProcessGroups() {
     }
 }
 
-static bool isIsolatedUid(uid_t uid) {
-    // Extract the base App ID by stripping away the user ID offset
-    uid_t app_id = uid % AID_USER_OFFSET;
-
-    // Check if it falls in the regular isolated sandbox range
-    if (app_id >= AID_ISOLATED_START && app_id <= AID_ISOLATED_END) {
-        return true;
-    }
-
-    return false;
-}
-
 /**
  * Process groups are primarily created by the Zygote, meaning that uid/pid groups are created by
  * the user root. Ownership for the newly created cgroup and all of its files must thus be
@@ -481,7 +484,8 @@ static bool MkdirAndChown(const std::string& path, mode_t mode, uid_t uid, gid_t
         uid_t uid_to_set = uid;
         if (!skip_owner_chown &&
             (!strcmp(PROCESSGROUP_CGROUP_MEMORY_EVENTS_FILE, dir_entry->d_name) ||
-             !strcmp(PROCESSGROUP_CGROUP_MEMORY_CURRENT_FILE, dir_entry->d_name))) {
+             !strcmp(PROCESSGROUP_CGROUP_MEMORY_CURRENT_FILE, dir_entry->d_name) ||
+             !strcmp(PROCESSGROUP_CGROUP_MEMORY_STAT_FILE, dir_entry->d_name))) {
             uid_to_set = app_uid;
         }
 
