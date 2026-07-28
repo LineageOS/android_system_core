@@ -20,6 +20,7 @@
 
 #include <fstab/fstab.h>
 #include <unistd.h>
+#include <atomic>
 #include <cstring>
 #include <string>
 
