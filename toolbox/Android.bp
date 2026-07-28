@@ -52,12 +52,6 @@ cc_defaults {
     static_libs: [
         "libpropertyinfoparser",
     ],
-    cppflags: select(release_flag("RELEASE_NATIVE_FRAMEWORK_PROTOTYPE"), {
-        true: [
-            "-DANDROID_NATIVE_FRAMEWORK_PROTOTYPE",
-        ],
-        default: [],
-    }),
 
     symlinks: [
         "getevent",
