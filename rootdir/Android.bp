@@ -193,36 +193,6 @@ sh_binary {
 
 llndk_libraries_txt {
     name: "llndk.libraries.txt",
-    deps: [
-        "libEGL",
-        "libGLESv1_CM",
-        "libGLESv2",
-        "libGLESv3",
-        "libRS",
-        "libandroid_net",
-        "libapexsupport",
-        "libavf",
-        "libbinder_ndk",
-        "libc",
-        "libcamera_metadata",
-        "libcgrouprc",
-        "libclang_rt.asan",
-        "libcom.android.tethering.connectivity_native",
-        "libdl",
-        "libft2",
-        "liblog",
-        "libm",
-        "libmediandk",
-        "libnativewindow",
-        "libneuralnetworks",
-        "libnpumanager",
-        "libselinux",
-        "libsync",
-        "libvendorsupport",
-        "libvndksupport",
-        "libvulkan",
-        "libwrapfd",
-    ],
 }
 
 sanitizer_libraries_txt {
