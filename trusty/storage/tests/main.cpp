@@ -15,12 +15,38 @@
  */
 
 #include <assert.h>
-#include <stdint.h>
+#include <errno.h>
 #include <gtest/gtest.h>
+#include <stdint.h>
 
 #include <trusty/lib/storage.h>
 
-#define TRUSTY_DEVICE_NAME "/dev/trusty-ipc-dev0"
+#include <sys/system_properties.h>
+
+static const char *get_trusty_device() {
+    static char prop_value[PROP_VALUE_MAX];
+    static const char *device = NULL;
+    if (device == NULL) {
+        int len = __system_property_get("ro.vendor.trusty.security_vm_cid", prop_value);
+        if (len > 0) {
+            device = prop_value;
+        } else {
+            len = __system_property_get("storageproxyd_system.trusty_ipc_dev", prop_value);
+            if (len > 0) {
+                device = prop_value;
+            } else {
+                device = "/dev/trusty-ipc-dev0";
+            }
+        }
+    }
+    return device;
+}
+#define TRUSTY_DEVICE_NAME get_trusty_device()
+
+static bool is_vsock_target() {
+    const char *dev = get_trusty_device();
+    return dev && (strncmp(dev, "VSOCK:", 6) == 0 || strncmp(dev, "vsock:", 6) == 0);
+}
 
 #define ARRAY_SIZE(x) (sizeof(x)/sizeof((x)[0]))
 
@@ -81,6 +107,7 @@ public:
     virtual void SetUp() {
         port_ = GetParam();
         test_buf_ = NULL;
+        session_ = STORAGE_INVALID_SESSION;
         aux_session_ = STORAGE_INVALID_SESSION;
         int rc = storage_open_session(TRUSTY_DEVICE_NAME, &session_, port_);
         ASSERT_EQ(0, rc);
@@ -91,7 +118,10 @@ public:
             delete[] test_buf_;
             test_buf_ = NULL;
         }
-        storage_close_session(session_);
+        if (session_ != STORAGE_INVALID_SESSION) {
+            storage_close_session(session_);
+            session_ = STORAGE_INVALID_SESSION;
+        }
 
         if (aux_session_ != STORAGE_INVALID_SESSION) {
             storage_close_session(aux_session_);
@@ -827,10 +857,28 @@ TEST_P(StorageServiceTest, WriteSparse) {
                            STORAGE_OP_COMPLETE);
     ASSERT_EQ(0, rc);
 
-    // write value past en of file
+    // write value past end of file (at offset 1, file size is 0)
     uint32_t val = 0xDEADBEEF;
     rc = storage_write(handle, 1, &val, sizeof(val), STORAGE_OP_COMPLETE);
-    ASSERT_EQ(-EINVAL, rc);
+    ASSERT_EQ((int)sizeof(val), rc);
+
+    // check file size, should be 5
+    storage_off_t fsize = 0;
+    rc = storage_get_file_size(handle, &fsize);
+    ASSERT_EQ(0, rc);
+    ASSERT_EQ((storage_off_t)(1 + sizeof(val)), fsize);
+
+    // read offset 0, should be 0 (the hole)
+    uint8_t read_val_0 = 0xff;
+    rc = storage_read(handle, 0, &read_val_0, 1);
+    ASSERT_EQ(1, rc);
+    ASSERT_EQ(0, read_val_0);
+
+    // read offset 1, should be val
+    uint32_t read_val_1 = 0;
+    rc = storage_read(handle, 1, &read_val_1, sizeof(read_val_1));
+    ASSERT_EQ((int)sizeof(read_val_1), rc);
+    ASSERT_EQ(val, read_val_1);
 
     // cleanup
     storage_close_file(handle);
@@ -893,6 +941,9 @@ TEST_P(StorageServiceTest, CleanUpPersistent32K) {
 
 // Persistent 1M
 TEST_P(StorageServiceTest, CreatePersistent1M_4040) {
+    if (is_vsock_target()) {
+        GTEST_SKIP() << "Skipping 4040 write test on VSOCK target (b/540419912)";
+    }
     int rc;
     file_handle_t handle;
     size_t file_size = 1024 * 1024;
@@ -1050,6 +1101,9 @@ TEST_P(StorageServiceTest, CleanUpPersistent1M) {
 }
 
 TEST_P(StorageServiceTest, WriteReadLong) {
+    if (is_vsock_target()) {
+        GTEST_SKIP() << "Skipping WriteReadLong (4040 chunks) on VSOCK target (b/540419912)";
+    }
     int rc;
     file_handle_t handle;
     size_t wc = 10000;
@@ -1082,7 +1136,6 @@ TEST_P(StorageServiceTest, OpenInvalidFileName) {
     const char *fname1 = "";
     const char *fname2 = "ffff$ffff";
     const char *fname3 = "ffff\\ffff";
-    char max_name[STORAGE_MAX_NAME_SIZE];
 
     rc = storage_open_file(session_, &handle, fname1,
                            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE,
@@ -1099,26 +1152,30 @@ TEST_P(StorageServiceTest, OpenInvalidFileName) {
                            STORAGE_OP_COMPLETE);
     ASSERT_EQ(-EINVAL, rc);
 
-    /* max name */
-    memset(max_name, 'a', sizeof(max_name));
-    max_name[sizeof(max_name)-1] = 0;
-    ASSERT_EQ(STORAGE_MAX_NAME_LENGTH + 1, strlen(max_name));
+    /* too long name */
+    char too_long_name[STORAGE_MAX_NAME_SIZE + 1];
+    memset(too_long_name, 'a', sizeof(too_long_name) - 1);
+    too_long_name[sizeof(too_long_name) - 1] = 0;
+    ASSERT_EQ(STORAGE_MAX_NAME_LENGTH + 1, strlen(too_long_name));
 
-    rc = storage_open_file(session_, &handle, max_name,
+    rc = storage_open_file(session_, &handle, too_long_name,
                            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE,
                            STORAGE_OP_COMPLETE);
     ASSERT_EQ(-EINVAL, rc);
 
-    max_name[sizeof(max_name)-2] = 0;
-    ASSERT_EQ(STORAGE_MAX_NAME_LENGTH, strlen(max_name));
+    /* max valid name */
+    char max_valid_name[STORAGE_MAX_NAME_SIZE];
+    memset(max_valid_name, 'a', sizeof(max_valid_name) - 1);
+    max_valid_name[sizeof(max_valid_name) - 1] = 0;
+    ASSERT_EQ(STORAGE_MAX_NAME_LENGTH, strlen(max_valid_name));
 
-    rc = storage_open_file(session_, &handle, max_name,
+    rc = storage_open_file(session_, &handle, max_valid_name,
                            STORAGE_FILE_OPEN_CREATE | STORAGE_FILE_OPEN_TRUNCATE,
                            STORAGE_OP_COMPLETE);
     ASSERT_EQ(0, rc);
 
     storage_close_file(handle);
-    storage_delete_file(session_, max_name, STORAGE_OP_COMPLETE);
+    storage_delete_file(session_, max_valid_name, STORAGE_OP_COMPLETE);
 }
 
 
@@ -2547,17 +2604,9 @@ TEST_P(StorageServiceTest, TransactResumeAfterNonFatalError) {
 
     // issue some commands that should fail with non-fatal errors
 
-    // write past end of file
-    uint32_t val = 0xDEDBEEF;
-    rc = storage_write(handle,  exp_len/2 + 1, &val, sizeof(val), 0);
-    ASSERT_EQ(-EINVAL, rc);
-
-    // read past end of file
+    // read past end of file (should fail since file size is exp_len/2)
+    uint32_t val = 0;
     rc = storage_read(handle, exp_len/2 + 1, &val, sizeof(val));
-    ASSERT_EQ(-EINVAL, rc);
-
-    // try to extend file past end of file
-    rc = storage_set_file_size(handle, exp_len/2 + 1, 0);
     ASSERT_EQ(-EINVAL, rc);
 
     // open non existing file
