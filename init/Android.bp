@@ -331,7 +331,10 @@ cc_binary {
     name: "init_second_stage",
     defaults: ["init_second_stage_defaults"],
     static_libs: ["libinit"],
-    visibility: ["//visibility:any_system_partition"],
+    visibility: [
+        "//visibility:any_system_partition",
+        "//frameworks/native/libs/zygotebundle",
+    ],
     required: [
         "init.rc",
         "ueventd.rc",
