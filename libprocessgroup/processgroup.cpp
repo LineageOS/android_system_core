@@ -495,7 +495,7 @@ static bool MkdirAndChown(const std::string& path, mode_t mode, uid_t uid, gid_t
             uid_to_set = app_uid;
         }
 
-        std::string file_path = path + "/" + dir_entry->d_name;
+        std::string file_path = StrCat(path, "/", dir_entry->d_name);
 
         if (lchown(file_path.c_str(), uid_to_set, gid) < 0) {
             PLOG(ERROR) << "lchown failed for " << file_path;
@@ -536,7 +536,7 @@ bool sendSignalToProcessGroup(uid_t uid, pid_t initialPid, int signal) {
                 PLOG(WARNING) << "kill(" << -initialPid << ", " << signal << ") failed";
             }
 
-            const std::string killfilepath = cgroup_v2_path + '/' + PROCESSGROUP_CGROUP_KILL_FILE;
+            const auto killfilepath = StrCat(cgroup_v2_path, "/", PROCESSGROUP_CGROUP_KILL_FILE);
             if (WriteStringToFile("1", killfilepath)) {
                 return true;
             } else {
@@ -552,7 +552,7 @@ bool sendSignalToProcessGroup(uid_t uid, pid_t initialPid, int signal) {
 
         // We separate all of the pids in the cgroup into those pids that are also the leaders of
         // process groups (stored in the pgids set) and those that are not (stored in the pids set).
-        const auto procsfilepath = cgroup_v2_path + '/' + PROCESSGROUP_CGROUP_PROCS_FILE;
+        const auto procsfilepath = StrCat(cgroup_v2_path, "/", PROCESSGROUP_CGROUP_PROCS_FILE);
         std::unique_ptr<FILE, decltype(&fclose)> fp(fopen(procsfilepath.c_str(), "re"), fclose);
         if (!fp) {
             // This should only happen if the cgroup has already been removed with a successful call
@@ -696,7 +696,7 @@ int KillProcessGroup(
     const std::string cgroup_v2_path =
             GetCgroupPath(hierarchy_root_path, uid, initialPid, true);
 
-    const std::string eventsfile = cgroup_v2_path + '/' + PROCESSGROUP_CGROUP_EVENTS_FILE;
+    const std::string eventsfile = StrCat(cgroup_v2_path, "/", PROCESSGROUP_CGROUP_EVENTS_FILE);
     android::base::unique_fd events_fd(open(eventsfile.c_str(), O_RDONLY));
     if (events_fd.get() == -1) {
         PLOG(WARNING) << "Error opening " << eventsfile << " for KillProcessGroup";
@@ -842,7 +842,7 @@ static int createProcessGroupInternal(uid_t uid, uid_t actual_uid, pid_t initial
         return -errno;
     }
 
-    auto uid_pid_procs_file = uid_pid_path + '/' + PROCESSGROUP_CGROUP_PROCS_FILE;
+    auto uid_pid_procs_file = StrCat(uid_pid_path, "/", PROCESSGROUP_CGROUP_PROCS_FILE);
 
     if (!WriteStringToFile(std::to_string(initialPid), uid_pid_procs_file)) {
         ret = -errno;

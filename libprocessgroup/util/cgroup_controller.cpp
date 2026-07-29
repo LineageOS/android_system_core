@@ -16,19 +16,9 @@
 
 #include <processgroup/cgroup_controller.h>
 
-#include <cstring>
-
 CgroupController::CgroupController(uint32_t version, uint32_t flags, const std::string& name,
                                    const std::string& path)
-    : version_(version), flags_(flags) {
-    // strlcpy isn't available on host. Although there is an implementation
-    // in licutils, libcutils itself depends on libcgrouprc_format, causing
-    // a circular dependency.
-    strncpy(name_, name.c_str(), sizeof(name_) - 1);
-    name_[sizeof(name_) - 1] = '\0';
-    strncpy(path_, path.c_str(), sizeof(path_) - 1);
-    path_[sizeof(path_) - 1] = '\0';
-}
+    : version_(version), flags_(flags), name_(name), path_(path) {}
 
 uint32_t CgroupController::version() const {
     return version_;
@@ -38,11 +28,11 @@ uint32_t CgroupController::flags() const {
     return flags_;
 }
 
-const char* CgroupController::name() const {
+const std::string& CgroupController::name() const {
     return name_;
 }
 
-const char* CgroupController::path() const {
+const std::string& CgroupController::path() const {
     return path_;
 }
 
