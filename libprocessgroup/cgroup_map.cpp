@@ -42,12 +42,12 @@ uint32_t CgroupControllerWrapper::version() const {
     return controller_->version();
 }
 
-const char* CgroupControllerWrapper::name() const {
+std::string_view CgroupControllerWrapper::name() const {
     CHECK(HasValue());
     return controller_->name();
 }
 
-const char* CgroupControllerWrapper::path() const {
+std::string_view CgroupControllerWrapper::path() const {
     CHECK(HasValue());
     return controller_->path();
 }
@@ -61,7 +61,17 @@ bool CgroupControllerWrapper::IsUsable() {
 
     if (state_ == UNKNOWN) {
         uint32_t flags = controller_->flags();
-        state_ = (flags & CGROUPRC_CONTROLLER_FLAG_MOUNTED) != 0 ? USABLE : MISSING;
+        bool usable = false;
+        if (version() == 1 || (flags & CGROUPRC_CONTROLLER_FLAG_NEEDS_ACTIVATION)) {
+            usable = (flags & CGROUPRC_CONTROLLER_FLAG_MOUNTED) != 0;
+        } else {
+            CgroupControllerWrapper cgv2 =
+                    CgroupMap::GetInstance().FindController(CGROUPV2_HIERARCHY_NAME);
+            usable = cgv2.HasValue() &&
+                    (cgv2.controller_->flags() & CGROUPRC_CONTROLLER_FLAG_MOUNTED) != 0;
+        }
+
+        state_ = usable ? USABLE : MISSING;
     }
 
     return state_ == USABLE;

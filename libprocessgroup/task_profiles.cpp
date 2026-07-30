@@ -208,8 +208,7 @@ std::string JoinPathForCloneInto(std::string_view uid_path, pid_t zygote_pid, ui
 
 bool ProfileAttribute::GetPathForProcess(uid_t uid, pid_t pid, std::string* path) const {
     if (controller()->version() == 2) {
-        const std::string cgroup_path = GetCgroupPath(controller()->path(), uid, pid, true);
-        *path = cgroup_path + "/" + file_name();
+        *path = StrCat(GetCgroupPath(controller()->path(), uid, pid, true), "/", file_name());
         return true;
     }
     return GetPathForTask(pid, path);
@@ -239,8 +238,7 @@ bool ProfileAttribute::GetPathForUID(uid_t uid, std::string* path) const {
         return true;
     }
 
-    const std::string cgroup_path = BuildCgroupUidDirPath(controller()->path(), uid, true);
-    *path = cgroup_path + "/" + file_name();
+    *path = StrCat(BuildCgroupUidDirPath(controller()->path(), uid, true), "/", file_name());
     return true;
 }
 
@@ -371,9 +369,8 @@ bool SetCgroupAction::AddTidToCgroup(pid_t tid, int fd, ResourceCacheType cache_
         return true;
     }
 
-    const char* controller_name = controller()->name();
     // ENOSPC is returned when cpuset cgroup that we are joining has no online cpus
-    if (errno == ENOSPC && !strcmp(controller_name, "cpuset")) {
+    if (errno == ENOSPC && controller()->name() == "cpuset") {
         // This is an abnormal case happening only in testing, so report it only once
         static bool empty_cpuset_reported = false;
 
@@ -772,19 +769,17 @@ bool CompactMemcgAction::Execute(const std::string& memory_current_path,
 }
 
 bool CompactMemcgAction::ExecuteForUID(uid_t uid) const {
-    const std::string memory_current_path =
-            BuildCgroupUidDirPath(cgroup_v2_root_path_, uid, true) + MEMORY_CURRENT_FILE;
-    const std::string memory_reclaim_path =
-            BuildCgroupUidDirPath(cgroup_v2_root_path_, uid, true) + MEMORY_RECLAIM_FILE;
+    const std::string uid_path = BuildCgroupUidDirPath(cgroup_v2_root_path_, uid, true);
+    const std::string memory_current_path = StrCat(uid_path, MEMORY_CURRENT_FILE);
+    const std::string memory_reclaim_path = StrCat(uid_path, MEMORY_RECLAIM_FILE);
 
     return Execute(memory_current_path, memory_reclaim_path);
 }
 
 bool CompactMemcgAction::ExecuteForProcess(uid_t uid, pid_t pid) const {
-    const std::string memory_current_path =
-            GetCgroupPath(cgroup_v2_root_path_, uid, pid, true) + MEMORY_CURRENT_FILE;
-    const std::string memory_reclaim_path =
-            GetCgroupPath(cgroup_v2_root_path_, uid, pid, true) + MEMORY_RECLAIM_FILE;
+    const std::string pid_path = GetCgroupPath(cgroup_v2_root_path_, uid, pid, true);
+    const std::string memory_current_path = StrCat(pid_path, MEMORY_CURRENT_FILE);
+    const std::string memory_reclaim_path = StrCat(pid_path, MEMORY_RECLAIM_FILE);
 
     return Execute(memory_current_path, memory_reclaim_path);
 }
@@ -804,7 +799,7 @@ bool CompactMemcgAction::IsValid(const std::string& memory_reclaim_path) const {
 // Ensure memcgs are activated all the way down to UID cgroups
 bool CompactMemcgAction::IsValidForUID(uid_t uid) const {
     const std::string memory_reclaim_path =
-            BuildCgroupUidDirPath(cgroup_v2_root_path_, uid, true) + MEMORY_RECLAIM_FILE;
+            StrCat(BuildCgroupUidDirPath(cgroup_v2_root_path_, uid, true), MEMORY_RECLAIM_FILE);
 
     return IsValid(memory_reclaim_path);
 }
@@ -812,7 +807,7 @@ bool CompactMemcgAction::IsValidForUID(uid_t uid) const {
 // Ensure memcgs are activated all the way down to PID cgroups
 bool CompactMemcgAction::IsValidForProcess(uid_t uid, pid_t pid) const {
     const std::string memory_reclaim_path =
-            GetCgroupPath(cgroup_v2_root_path_, uid, pid, true) + MEMORY_RECLAIM_FILE;
+            StrCat(GetCgroupPath(cgroup_v2_root_path_, uid, pid, true), MEMORY_RECLAIM_FILE);
 
     return IsValid(memory_reclaim_path);
 }
@@ -1184,7 +1179,8 @@ bool TaskProfiles::Load(const CgroupMap& cg_map, const std::string& file_name) {
                 }
 
                 const CompactMemcgAction::Type type = it->second;
-                profile->Add(std::make_unique<CompactMemcgAction>(type, controller.path()));
+                profile->Add(std::make_unique<CompactMemcgAction>(
+                        type, std::string(controller.path())));
             } else {
                 LOG(WARNING) << "Unknown profile action: " << action_name;
             }
