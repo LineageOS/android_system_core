@@ -1,7 +1,7 @@
 service storageproxyd_desktop /vendor/bin/storageproxyd \
         --trusty_dev ${ro.vendor.trusty.security_vm_cid:-/dev/trusty-ipc-dev0} \
         --data_path /data/vendor/secure_storage \
-        --file_storage_mapping_no_link 0:/dev/block/by-name/desktop_security_storage \
+        --file_storage_mapping 0:/dev/block/by-name/desktop_security_storage \
         --file_storage_mapping_no_link persist/0:/dev/block/by-name/desktop_security_persist \
         --dev_type sock
     disabled
@@ -13,7 +13,7 @@ service storageproxyd_desktop_ext /vendor/bin/storageproxyd \
         --trusty_dev ${ro.vendor.trusty.security_vm_cid:-/dev/trusty-ipc-dev0} \
         --rpmb_dev /dev/socket/rpmb_mock_desktop \
         --data_path /data/vendor/secure_storage \
-        --file_storage_mapping_no_link 0:/dev/block/by-name/desktop_security_storage \
+        --file_storage_mapping 0:/dev/block/by-name/desktop_security_storage \
         --file_storage_mapping_no_link persist/0:/dev/block/by-name/desktop_security_persist \
         --dev_type sock
     disabled
@@ -66,6 +66,7 @@ on post-fs-data && \
     property:ro.boot.boot_source=internal && \
     property:ro.vendor.trusty.security_vm_cid=*
     mkdir /data/vendor/secure_storage 0770 root system
+    restart storageproxyd_desktop
 
 # external boot
 on post-fs && \
@@ -78,3 +79,4 @@ on post-fs-data && \
     property:ro.boot.boot_source=external && \
     property:ro.vendor.trusty.security_vm_cid=*
     mkdir /data/vendor/secure_storage 0770 root system
+    restart storageproxyd_desktop_ext
