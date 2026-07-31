@@ -45,7 +45,6 @@ filegroup {
     srcs: ["etc/linker.config.json"],
 }
 
-// TODO(b/185211376) Scope the native APIs that microdroid will provide to the app payload
 prebuilt_etc {
     name: "public.libraries.android.txt",
     src: "etc/public.libraries.android.txt",
