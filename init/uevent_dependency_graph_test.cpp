@@ -220,5 +220,28 @@ TEST(UeventDependencyGraphTest, PushEventsWithDependencyOnPending) {
     EXPECT_FALSE(graph.PopDependencyFreeEvent().has_value());
 }
 
+TEST(UeventDependencyGraphTest, PopDependencyFreeEventSkippingCompletedEvents) {
+    // Verifies that PopDependencyFreeEvent skips sequence numbers in
+    // dependency_free_events_ that have already been marked completed and removed from events_.
+    UeventDependencyGraph graph;
+    Uevent uevent1 = {.action = "add", .path = "devices/block/sda", .seqnum = 1};
+    Uevent uevent2 = {.action = "add", .path = "devices/block/sdb", .seqnum = 2};
+
+    graph.Add(uevent1);
+    graph.Add(uevent2);
+
+    // Mark event 1 completed directly before popping it.
+    // This removes seqnum 1 from events_ while seqnum 1 remains in dependency_free_events_.
+    graph.MarkEventCompleted(uevent1.seqnum);
+
+    // PopDependencyFreeEvent should skip the removed seqnum 1 and return uevent2.
+    std::optional<Uevent> result = graph.PopDependencyFreeEvent();
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(2, result->seqnum);
+
+    // Queue should now be empty.
+    EXPECT_FALSE(graph.PopDependencyFreeEvent().has_value());
+}
+
 }  // namespace init
 }  // namespace android
