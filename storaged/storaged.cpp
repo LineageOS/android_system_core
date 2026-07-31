@@ -349,7 +349,7 @@ void storaged_t::flush_proto_data(userid_t user_id,
 }
 
 void storaged_t::flush_proto(userid_t user_id, StoragedProto* proto) {
-    unique_ptr<char> proto_data(prepare_proto(user_id, proto));
+    unique_ptr<char, decltype(&free)> proto_data(prepare_proto(user_id, proto), free);
     if (proto_data == nullptr) return;
 
     flush_proto_data(user_id, proto_data.get(), proto->ByteSizeLong());
