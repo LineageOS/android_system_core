@@ -31,42 +31,41 @@
 #include <aidl/android/hardware/health/IHealth.h>
 #include <android/hardware/health/2.0/IHealth.h>
 
-#define FRIEND_TEST(test_case_name, test_name) \
-friend class test_case_name##_##test_name##_Test
+#define FRIEND_TEST(test_case_name, test_name) friend class test_case_name##_##test_name##_Test
 
-#define ARRAY_SIZE(x)   (sizeof(x) / sizeof((x)[0]))
+#define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 
-#define IS_ALIGNED(x, align)   (!((x) & ((align) - 1)))
-#define ROUND_UP(x, align)     (((x) + ((align) - 1)) & ~((align) - 1))
+#define IS_ALIGNED(x, align) (!((x) & ((align) - 1)))
+#define ROUND_UP(x, align) (((x) + ((align) - 1)) & ~((align) - 1))
 
-#define SECTOR_SIZE ( 512 )
-#define SEC_TO_MSEC ( 1000 )
-#define MSEC_TO_USEC ( 1000 )
-#define USEC_TO_NSEC ( 1000 )
-#define SEC_TO_USEC ( 1000000 )
-#define HOUR_TO_SEC ( 3600 )
-#define DAY_TO_SEC ( 3600 * 24 )
-#define WEEK_TO_DAYS ( 7 )
-#define YEAR_TO_WEEKS ( 52 )
+#define SECTOR_SIZE (512)
+#define SEC_TO_MSEC (1000)
+#define MSEC_TO_USEC (1000)
+#define USEC_TO_NSEC (1000)
+#define SEC_TO_USEC (1000000)
+#define HOUR_TO_SEC (3600)
+#define DAY_TO_SEC (3600 * 24)
+#define WEEK_TO_DAYS (7)
+#define YEAR_TO_WEEKS (52)
 
+#include "storaged.pb.h"
 #include "storaged_diskstats.h"
 #include "storaged_info.h"
 #include "storaged_uid_monitor.h"
-#include "storaged.pb.h"
 #include "uid_info.h"
 
 using namespace std;
 using namespace android;
 
 // Periodic chores intervals in seconds
-#define DEFAULT_PERIODIC_CHORES_INTERVAL_UNIT ( 60 )
-#define DEFAULT_PERIODIC_CHORES_INTERVAL_DISK_STATS_PUBLISH ( 3600 )
-#define DEFAULT_PERIODIC_CHORES_INTERVAL_UID_IO ( 3600 )
-#define DEFAULT_PERIODIC_CHORES_INTERVAL_UID_IO_LIMIT ( 300 )
-#define DEFAULT_PERIODIC_CHORES_INTERVAL_FLUSH_PROTO ( 3600 )
+#define DEFAULT_PERIODIC_CHORES_INTERVAL_UNIT (60)
+#define DEFAULT_PERIODIC_CHORES_INTERVAL_DISK_STATS_PUBLISH (3600)
+#define DEFAULT_PERIODIC_CHORES_INTERVAL_UID_IO (3600)
+#define DEFAULT_PERIODIC_CHORES_INTERVAL_UID_IO_LIMIT (300)
+#define DEFAULT_PERIODIC_CHORES_INTERVAL_FLUSH_PROTO (3600)
 
 // UID IO threshold in bytes
-#define DEFAULT_PERIODIC_CHORES_UID_IO_THRESHOLD ( 1024 * 1024 * 1024ULL )
+#define DEFAULT_PERIODIC_CHORES_UID_IO_THRESHOLD (1024 * 1024 * 1024ULL)
 
 class storaged_t;
 
@@ -114,8 +113,7 @@ class storaged_t : public RefBase {
     void flush_proto(userid_t user_id, StoragedProto* proto);
     void flush_proto_data(userid_t user_id, const char* data, ssize_t size);
     string proto_path(userid_t user_id) {
-        return string("/data/misc_ce/") + to_string(user_id) +
-               "/storaged/storaged.proto";
+        return string("/data/misc_ce/") + to_string(user_id) + "/storaged/storaged.proto";
     }
     void init_health_service();
 
@@ -124,26 +122,18 @@ class storaged_t : public RefBase {
     void init(void);
     void event(void);
     void event_checked(void);
-    void pause(void) {
-        sleep(mConfig.periodic_chores_interval_unit);
-    }
+    void pause(void) { sleep(mConfig.periodic_chores_interval_unit); }
 
-    time_t get_starttime(void) {
-        return mStarttime;
-    }
+    time_t get_starttime(void) { return mStarttime; }
 
-    unordered_map<uint32_t, uid_info> get_uids(void) {
-        return mUidm.get_uid_io_stats();
-    }
+    unordered_map<uint32_t, uid_info> get_uids(void) { return mUidm.get_uid_io_stats(); }
 
-    vector<int> get_perf_history(void) {
-        return storage_info->get_perf_history();
-    }
+    vector<int> get_perf_history(void) { return storage_info->get_perf_history(); }
 
     uint32_t get_recent_perf(void) { return storage_info->get_recent_perf(); }
 
-    map<uint64_t, struct uid_records> get_uid_records(
-            double hours, uint64_t threshold, bool force_report) {
+    map<uint64_t, struct uid_records> get_uid_records(double hours, uint64_t threshold,
+                                                      bool force_report) {
         return mUidm.dump(hours, threshold, force_report);
     }
 
@@ -163,8 +153,8 @@ class storaged_t : public RefBase {
 
 // Eventlog tag
 // The content must match the definition in EventLogTags.logtags
-#define EVENTLOGTAG_DISKSTATS ( 2732 )
-#define EVENTLOGTAG_EMMCINFO ( 2733 )
-#define EVENTLOGTAG_UID_IO_ALERT ( 2734 )
+#define EVENTLOGTAG_DISKSTATS (2732)
+#define EVENTLOGTAG_EMMCINFO (2733)
+#define EVENTLOGTAG_UID_IO_ALERT (2734)
 
 #endif /* _STORAGED_H_ */

@@ -85,12 +85,15 @@ void UeventDependencyGraph::Add(Uevent uevent) {
 }
 
 std::optional<Uevent> UeventDependencyGraph::PopDependencyFreeEventWithoutLock() {
-    if (dependency_free_events_.empty()) {
-        return std::nullopt;
+    while (!dependency_free_events_.empty()) {
+        auto seqnum = dependency_free_events_.front();
+        dependency_free_events_.pop();
+        auto it = events_.find(seqnum);
+        if (it != events_.end()) {
+            return it->second;
+        }
     }
-    auto seqnum = dependency_free_events_.front();
-    dependency_free_events_.pop();
-    return events_.find(seqnum)->second;
+    return std::nullopt;
 }
 
 std::optional<Uevent> UeventDependencyGraph::PopDependencyFreeEvent() {

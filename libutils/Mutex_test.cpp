@@ -46,3 +46,18 @@ TEST(Mutex, timedLock) {
     mLock.unlock();
 }
 #endif
+
+TEST(Mutex, protocolPrivateConstructor) {
+    android::Mutex lock(android::Mutex::Protocol::PRIO_INHERIT, android::Mutex::PRIVATE);
+    android::Mutex::Autolock _l(lock);
+}
+
+TEST(Mutex, protocolSharedConstructor) {
+    android::Mutex lock(android::Mutex::Protocol::PRIO_INHERIT, android::Mutex::SHARED);
+    android::Mutex::Autolock _l(lock);
+}
+
+TEST(Mutex, typeConstructor) {
+    android::Mutex lock(android::Mutex::SHARED);
+    android::Mutex::Autolock _l(lock);
+}

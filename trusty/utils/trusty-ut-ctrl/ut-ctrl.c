@@ -47,8 +47,6 @@ static const char* usage =
 
 static const char* usage_long = "\n";
 
-static bool opt_silent = false;
-
 static void print_usage_and_exit(const char* prog, int code, bool verbose) {
     fprintf(stderr, usage, prog);
     if (verbose) {
@@ -70,10 +68,6 @@ static void parse_options(int argc, char** argv) {
         switch (c) {
             case 'D':
                 dev_name = strdup(optarg);
-                break;
-
-            case 's':
-                opt_silent = true;
                 break;
 
             case 'h':
