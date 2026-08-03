@@ -178,7 +178,6 @@ libinit_cc_defaults {
         },
     },
     static_libs: [
-        "libapexd_flags",
         "libinit_flags",
         "libavb",
         "libavf_cc_flags",
@@ -490,7 +489,6 @@ init_first_stage_cc_defaults {
     ],
 
     static_libs: [
-        "libapexd_flags",
         "libfs_avb",
         "libavf_cc_flags",
         "libfs_mgr",

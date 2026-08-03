@@ -34,7 +34,6 @@
 #include <android-base/logging.h>
 #include <android-base/strings.h>
 #include <android/avf_cc_flags.h>
-#include <com_android_apex_flags.h>
 #include <fs_avb/fs_avb.h>
 #include <fs_mgr.h>
 #include <fs_mgr_dm_linear.h>
@@ -146,9 +145,7 @@ bool FirstStageMount::InitDevices() {
         }
     }
 
-    if constexpr (com::android::apex::flags::mount_before_data()) {
-        first_stage_dev_init_.InitLoopDevices();
-    }
+    first_stage_dev_init_.InitLoopDevices();
 
     return true;
 }

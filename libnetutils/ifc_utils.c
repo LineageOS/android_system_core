@@ -17,17 +17,18 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <linux/if.h>
-#include <linux/if_ether.h>
 #include <linux/if_arp.h>
+#include <linux/if_ether.h>
+#include <linux/ipv6_route.h>
 #include <linux/netlink.h>
 #include <linux/route.h>
-#include <linux/ipv6_route.h>
 #include <linux/rtnetlink.h>
 #include <linux/sockios.h>
 #include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,7 +57,17 @@ static int ifc_ctl_sock = -1;
 static int ifc_ctl_sock6 = -1;
 static pthread_mutex_t ifc_sock_mutex = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
 static pthread_mutex_t ifc_sock6_mutex = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
-void printerr(char *fmt, ...);
+static char errmsg[2048];
+
+void printerr(char* fmt, ...) {
+    va_list ap;
+
+    va_start(ap, fmt);
+    vsnprintf(errmsg, sizeof(errmsg), fmt, ap);
+    va_end(ap);
+
+    ALOGD("%s", errmsg);
+}
 
 #define DBG 0
 #define INET_ADDRLEN 4
