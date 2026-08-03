@@ -133,10 +133,12 @@ int SocketListener::stopListener() {
         mSock = -1;
     }
 
+    pthread_mutex_lock(&mClientsLock);
     for (auto pair : mClients) {
-        delete pair.second;
+        pair.second->decRef();
     }
     mClients.clear();
+    pthread_mutex_unlock(&mClientsLock);
     return 0;
 }
 
