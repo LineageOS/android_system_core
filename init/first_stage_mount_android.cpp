@@ -17,7 +17,6 @@
 #include "first_stage_mount_android.h"
 
 #include <android-base/strings.h>
-#include <com_android_apex_flags.h>
 #include <fs_mgr.h>
 #include <fs_mgr_overlayfs.h>
 #include <libfiemap/image_manager.h>
@@ -115,13 +114,11 @@ bool FirstStageMountAndroid::DoCreateDevices() {
 }
 
 void FirstStageMountAndroid::GetExtraBlockDevices(std::set<std::string>* devices) {
-    if constexpr (com::android::apex::flags::mount_before_data()) {
-        // Even before /data is mounted, apexd needs to access the block device backing /data. Let's
-        // initialize "userdata" so that apexd can avoid waiting for the symlink
-        // (/dev/block/by-name/userdata).
-        if (data_on_userdata_) {
-            devices->insert("userdata");
-        }
+    // Even before /data is mounted, apexd needs to access the block device backing /data. Let's
+    // initialize "userdata" so that apexd can avoid waiting for the symlink
+    // (/dev/block/by-name/userdata).
+    if (data_on_userdata_) {
+        devices->insert("userdata");
     }
 }
 
