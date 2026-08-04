@@ -26,6 +26,11 @@
       "File": "memory.events"
     },
     {
+      "Name": "MemEventsLocal",
+      "Controller": "memory",
+      "File": "memory.events.local"
+    },
+    {
       "Name": "MemStats",
       "Controller": "memory",
       "File": "memory.stat"
