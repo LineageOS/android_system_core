@@ -28,7 +28,6 @@ java_test_host {
     srcs: ["src/**/*.java"],
     libs: [
         "tradefed",
-        "compatibility-host-util",
     ],
     test_config: "AndroidTest.xml",
     test_suites: ["general-tests"],
