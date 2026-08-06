@@ -15,6 +15,7 @@
 use std::clone::Clone;
 use std::convert::TryInto;
 use std::fmt::Display;
+use std::fs::File;
 use std::mem::replace;
 use std::os::unix::io::AsRawFd;
 use std::path::Path;
@@ -25,6 +26,7 @@ use std::sync::RwLock;
 use std::thread;
 use std::time::Duration;
 
+use libc::{c_void, off64_t, pread64};
 use log::debug;
 use log::error;
 use log::warn;
@@ -33,14 +35,12 @@ use nix::errno::Errno;
 use nix::fcntl::posix_fadvise;
 use regex::Regex;
 
+use crate::Error;
+use crate::ReplayArgs;
 use crate::args::ConfigFile;
 use crate::format::Record;
 use crate::format::{FileId, RecordsFile};
 use crate::tracer::page_size;
-use crate::Error;
-use crate::ReplayArgs;
-use libc::{c_void, off64_t, pread64};
-use std::fs::File;
 
 const READ_SZ: usize = 1024 * 1024;
 
@@ -415,10 +415,10 @@ pub mod tests {
         time::Duration,
     };
 
-    use crate::format::DeviceNumber;
     use crate::format::FsInfo;
     use crate::format::InodeNumber;
     use crate::nanoseconds_since_boot;
+    use libc::dev_t;
     use nix::sys::mman::MapFlags;
     use nix::sys::mman::ProtFlags;
     use serde::Deserialize;
@@ -427,8 +427,8 @@ pub mod tests {
     use std::fs::OpenOptions;
     use std::num::NonZeroUsize;
     use std::os::fd::AsFd;
-    use std::os::unix::fs::symlink;
     use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::symlink;
     use std::ptr::NonNull;
     use tempfile::NamedTempFile;
 
@@ -512,7 +512,7 @@ pub mod tests {
         pub(crate) paths: HashMap<String, FileId>,
 
         // Read inode numbers
-        inode_numbers: HashMap<(DeviceNumber, InodeNumber), FileId>,
+        inode_numbers: HashMap<(dev_t, InodeNumber), FileId>,
     }
 
     impl RecordsFileBuilder {
