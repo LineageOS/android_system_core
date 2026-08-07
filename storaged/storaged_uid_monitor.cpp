@@ -35,6 +35,7 @@
 
 #include "storaged.h"
 #include "storaged_uid_monitor.h"
+#include "storaged_utils.h"
 
 using namespace android;
 using namespace android::base;
@@ -57,17 +58,17 @@ std::unordered_map<uint32_t, uid_info> uid_monitor::get_uid_io_stats() {
 /* return true on parse success and false on failure */
 bool uid_info::parse_uid_io_stats(std::string&& s) {
     std::vector<std::string> fields = Split(s, " ");
-    if (fields.size() < 11 || !ParseUint(fields[0], &uid) ||
-        !ParseUint(fields[1], &io[FOREGROUND].rchar) ||
-        !ParseUint(fields[2], &io[FOREGROUND].wchar) ||
-        !ParseUint(fields[3], &io[FOREGROUND].read_bytes) ||
-        !ParseUint(fields[4], &io[FOREGROUND].write_bytes) ||
-        !ParseUint(fields[5], &io[BACKGROUND].rchar) ||
-        !ParseUint(fields[6], &io[BACKGROUND].wchar) ||
-        !ParseUint(fields[7], &io[BACKGROUND].read_bytes) ||
-        !ParseUint(fields[8], &io[BACKGROUND].write_bytes) ||
-        !ParseUint(fields[9], &io[FOREGROUND].fsync) ||
-        !ParseUint(fields[10], &io[BACKGROUND].fsync)) {
+    if (fields.size() < 11 || !ParseInt(fields[0], &uid) ||
+        !ParseInt(fields[1], &io[FOREGROUND].rchar) ||
+        !ParseInt(fields[2], &io[FOREGROUND].wchar) ||
+        !ParseInt(fields[3], &io[FOREGROUND].readBytes) ||
+        !ParseInt(fields[4], &io[FOREGROUND].writeBytes) ||
+        !ParseInt(fields[5], &io[BACKGROUND].rchar) ||
+        !ParseInt(fields[6], &io[BACKGROUND].wchar) ||
+        !ParseInt(fields[7], &io[BACKGROUND].readBytes) ||
+        !ParseInt(fields[8], &io[BACKGROUND].writeBytes) ||
+        !ParseInt(fields[9], &io[FOREGROUND].fsync) ||
+        !ParseInt(fields[10], &io[BACKGROUND].fsync)) {
         LOG(WARNING) << "Invalid uid I/O stats: \"" << s << "\"";
         return false;
     }
@@ -79,16 +80,16 @@ bool task_info::parse_task_io_stats(std::string&& s) {
     std::vector<std::string> fields = Split(s, ",");
     size_t size = fields.size();
     if (size < 13 || !ParseInt(fields[size - 11], &pid) ||
-        !ParseUint(fields[size - 10], &io[FOREGROUND].rchar) ||
-        !ParseUint(fields[size - 9], &io[FOREGROUND].wchar) ||
-        !ParseUint(fields[size - 8], &io[FOREGROUND].read_bytes) ||
-        !ParseUint(fields[size - 7], &io[FOREGROUND].write_bytes) ||
-        !ParseUint(fields[size - 6], &io[BACKGROUND].rchar) ||
-        !ParseUint(fields[size - 5], &io[BACKGROUND].wchar) ||
-        !ParseUint(fields[size - 4], &io[BACKGROUND].read_bytes) ||
-        !ParseUint(fields[size - 3], &io[BACKGROUND].write_bytes) ||
-        !ParseUint(fields[size - 2], &io[FOREGROUND].fsync) ||
-        !ParseUint(fields[size - 1], &io[BACKGROUND].fsync)) {
+        !ParseInt(fields[size - 10], &io[FOREGROUND].rchar) ||
+        !ParseInt(fields[size - 9], &io[FOREGROUND].wchar) ||
+        !ParseInt(fields[size - 8], &io[FOREGROUND].readBytes) ||
+        !ParseInt(fields[size - 7], &io[FOREGROUND].writeBytes) ||
+        !ParseInt(fields[size - 6], &io[BACKGROUND].rchar) ||
+        !ParseInt(fields[size - 5], &io[BACKGROUND].wchar) ||
+        !ParseInt(fields[size - 4], &io[BACKGROUND].readBytes) ||
+        !ParseInt(fields[size - 3], &io[BACKGROUND].writeBytes) ||
+        !ParseInt(fields[size - 2], &io[FOREGROUND].fsync) ||
+        !ParseInt(fields[size - 1], &io[BACKGROUND].fsync)) {
         LOG(WARNING) << "Invalid task I/O stats: \"" << s << "\"";
         return false;
     }
@@ -173,7 +174,7 @@ std::unordered_map<uint32_t, uid_info> uid_monitor::get_uid_io_stats_locked() {
         } else {
             task_info t;
             if (!t.parse_task_io_stats(std::move(io_stats[i]))) continue;
-            uid_io_stats[u.uid].tasks[t.pid] = t;
+            uid_io_stats[u.uid].tasks.push_back(t);
         }
     }
 
@@ -296,14 +297,25 @@ void uid_monitor::update_curr_io_stats_locked() {
         struct uid_io_usage& usage = curr_io_stats_[uid.name];
         usage.user_id = multiuser_get_user_id(uid.uid);
 
-        int64_t fg_rd_delta = uid.io[FOREGROUND].read_bytes -
-                              last_uid_io_stats_[uid.uid].io[FOREGROUND].read_bytes;
-        int64_t bg_rd_delta = uid.io[BACKGROUND].read_bytes -
-                              last_uid_io_stats_[uid.uid].io[BACKGROUND].read_bytes;
-        int64_t fg_wr_delta = uid.io[FOREGROUND].write_bytes -
-                              last_uid_io_stats_[uid.uid].io[FOREGROUND].write_bytes;
-        int64_t bg_wr_delta = uid.io[BACKGROUND].write_bytes -
-                              last_uid_io_stats_[uid.uid].io[BACKGROUND].write_bytes;
+        auto safe_get_task_io = [](const std::vector<TaskInfo>& tasks, int pid,
+                                   size_t idx) -> const IoStats& {
+            static const IoStats empty_stats = {};
+            for (const auto& t : tasks) {
+                if (t.pid == pid) {
+                    return safe_io_get(t.io, idx);
+                }
+            }
+            return empty_stats;
+        };
+
+        int64_t fg_rd_delta = safe_io_get(uid.io, FOREGROUND).readBytes -
+                              safe_io_get(last_uid_io_stats_[uid.uid].io, FOREGROUND).readBytes;
+        int64_t bg_rd_delta = safe_io_get(uid.io, BACKGROUND).readBytes -
+                              safe_io_get(last_uid_io_stats_[uid.uid].io, BACKGROUND).readBytes;
+        int64_t fg_wr_delta = safe_io_get(uid.io, FOREGROUND).writeBytes -
+                              safe_io_get(last_uid_io_stats_[uid.uid].io, FOREGROUND).writeBytes;
+        int64_t bg_wr_delta = safe_io_get(uid.io, BACKGROUND).writeBytes -
+                              safe_io_get(last_uid_io_stats_[uid.uid].io, BACKGROUND).writeBytes;
 
         usage.uid_ios.bytes[READ][FOREGROUND][charger_stat_] += (fg_rd_delta < 0) ? 0 : fg_rd_delta;
         usage.uid_ios.bytes[READ][BACKGROUND][charger_stat_] += (bg_rd_delta < 0) ? 0 : bg_rd_delta;
@@ -312,22 +324,21 @@ void uid_monitor::update_curr_io_stats_locked() {
         usage.uid_ios.bytes[WRITE][BACKGROUND][charger_stat_] +=
                 (bg_wr_delta < 0) ? 0 : bg_wr_delta;
 
-        for (const auto& task_it : uid.tasks) {
-            const task_info& task = task_it.second;
-            const pid_t pid = task_it.first;
-            const std::string& comm = task_it.second.comm;
+        for (const auto& task : uid.tasks) {
+            const pid_t pid = task.pid;
+            const std::string& comm = task.comm;
             int64_t task_fg_rd_delta =
-                    task.io[FOREGROUND].read_bytes -
-                    last_uid_io_stats_[uid.uid].tasks[pid].io[FOREGROUND].read_bytes;
+                    safe_io_get(task.io, FOREGROUND).readBytes -
+                    safe_get_task_io(last_uid_io_stats_[uid.uid].tasks, pid, FOREGROUND).readBytes;
             int64_t task_bg_rd_delta =
-                    task.io[BACKGROUND].read_bytes -
-                    last_uid_io_stats_[uid.uid].tasks[pid].io[BACKGROUND].read_bytes;
+                    safe_io_get(task.io, BACKGROUND).readBytes -
+                    safe_get_task_io(last_uid_io_stats_[uid.uid].tasks, pid, BACKGROUND).readBytes;
             int64_t task_fg_wr_delta =
-                    task.io[FOREGROUND].write_bytes -
-                    last_uid_io_stats_[uid.uid].tasks[pid].io[FOREGROUND].write_bytes;
+                    safe_io_get(task.io, FOREGROUND).writeBytes -
+                    safe_get_task_io(last_uid_io_stats_[uid.uid].tasks, pid, FOREGROUND).writeBytes;
             int64_t task_bg_wr_delta =
-                    task.io[BACKGROUND].write_bytes -
-                    last_uid_io_stats_[uid.uid].tasks[pid].io[BACKGROUND].write_bytes;
+                    safe_io_get(task.io, BACKGROUND).writeBytes -
+                    safe_get_task_io(last_uid_io_stats_[uid.uid].tasks, pid, BACKGROUND).writeBytes;
 
             io_usage& task_usage = usage.task_ios[comm];
             task_usage.bytes[READ][FOREGROUND][charger_stat_] +=
