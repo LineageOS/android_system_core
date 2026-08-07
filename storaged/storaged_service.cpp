@@ -188,12 +188,7 @@ binder::Status StoragedPrivateService::dumpUids(
     unordered_map<uint32_t, uid_info> uids_m = storaged_sp->get_uids();
 
     for (const auto& it : uids_m) {
-        UidInfo uinfo;
-        uinfo.uid = it.second.uid;
-        uinfo.name = it.second.name;
-        uinfo.tasks = it.second.tasks;
-        memcpy(&uinfo.io, &it.second.io, sizeof(uinfo.io));
-        _aidl_return->push_back(uinfo);
+        _aidl_return->push_back(it.second);
     }
     return binder::Status::ok();
 }

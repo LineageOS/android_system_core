@@ -36,8 +36,15 @@ using namespace storaged_proto;
 using namespace android;
 using namespace android::os::storaged;
 
-class uid_info : public UidInfo {
+class task_info : public ::android::os::storaged::TaskInfo {
   public:
+    task_info() { io.resize(UID_STATS); }
+    bool parse_task_io_stats(string&& s);
+};
+
+class uid_info : public ::android::os::storaged::UidInfo {
+  public:
+    uid_info() { io.resize(UID_STATS); }
     bool parse_uid_io_stats(string&& s);
 };
 
