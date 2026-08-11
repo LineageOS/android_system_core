@@ -197,3 +197,59 @@ cc_fuzz {
     ],
     srcs: ["tests/fuzzers/storaged_private_service_fuzzer.cpp"],
 }
+
+rust_protobuf {
+    name: "libstoraged_proto_rust",
+    crate_name: "storaged_proto_rust",
+    protos: ["storaged.proto"],
+    source_stem: "storaged_proto",
+    host_supported: true,
+}
+
+rust_library {
+    name: "libstoraged_rust",
+    crate_name: "storaged_rust",
+    srcs: ["rust/src/lib.rs"],
+    edition: "2021",
+    host_supported: true,
+    rustlibs: [
+        "liblibc",
+        "libprotobuf",
+        "libstoraged_proto_rust",
+        "libcrc32fast",
+    ],
+    target: {
+        android: {
+            rustlibs: [
+                "libbinder_rs",
+                "android.hardware.health-V5-rust",
+                "liblog_rust",
+                "storaged_aidl_interface-rust",
+                "packagemanager_aidl-rust",
+                "android.os.permissions_aidl-rust",
+                "librustutils",
+            ],
+            static_libs: [
+                "android.hardware.health-translate-ndk",
+                "libhealthhalutils",
+                "libhealthshim",
+            ],
+            shared_libs: [
+                "libbase",
+                "libbinder",
+                "libutils",
+                "libcutils",
+                "android.hardware.health@1.0",
+                "android.hardware.health@2.0",
+                "android.hardware.health-V5-ndk",
+                "libbinder_ndk",
+                "libhidlbase",
+                "liblog",
+                "libprotobuf-cpp-lite",
+                "libz",
+                "packagemanager_aidl-cpp",
+                "storaged_aidl_interface-cpp",
+            ],
+        },
+    },
+}
