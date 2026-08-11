@@ -221,7 +221,12 @@ llndk_libraries_txt {
         "libvndksupport",
         "libvulkan",
         "libwrapfd",
-    ],
+    ] + select(arch(), {
+        "arm64": [
+            "libclang_rt.hwasan",
+        ],
+        default: [],
+    }),
 }
 
 sanitizer_libraries_txt {
