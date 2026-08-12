@@ -17,12 +17,18 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 #include <android-base/result.h>
 
 namespace android {
 namespace modprobe {
+
+// A libmodprobe-only token that may appear in a module's options. It selects
+// sequential loading (see Modprobe::IsLoadSequential()) and must not be passed
+// on to finit_module() as a module parameter.
+inline constexpr std::string_view kLoadSequential = "load_sequential=1";
 
 std::string CanonicalizeModulePath(const std::string& module_path);
 
