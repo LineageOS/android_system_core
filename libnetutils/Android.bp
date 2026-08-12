@@ -31,6 +31,9 @@ cc_library_shared {
     cflags: ["-Werror"],
 
     export_include_dirs: ["include"],
+    // TODO: we should seriously consider removing the dependency of the
+    // connectivity/tethering module and/or have this lib build against the ndk,
+    // or maybe even just delete 'libnetutils' entirely.
     apex_available: [
         "//apex_available:platform",
         "com.android.tethering",
