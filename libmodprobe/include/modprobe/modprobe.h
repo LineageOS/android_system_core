@@ -54,7 +54,7 @@ class Modprobe {
     bool IsBlocklisted(const std::string& module_name);
 
   private:
-    bool IsLoadSequential(const std::string& module);
+    bool IsLoadSequential(const std::string& module) const;
     std::string MakeCanonical(const std::string& module_path);
     bool InsmodWithDeps(const std::string& module_name, const std::string& parameters);
     bool Insmod(const std::string& path_name, const std::string& parameters)
@@ -63,14 +63,16 @@ class Modprobe {
     std::vector<std::string> GetDependencies(const std::string& module);
     bool ModuleExists(const std::string& module_name);
 
-    // These non const fields are initialized by the constructor and never be modified.
-    std::vector<std::pair<std::string, std::string>> module_aliases_;
-    std::unordered_map<std::string, std::vector<std::string>> module_deps_;
-    std::vector<std::pair<std::string, std::string>> module_pre_softdep_;
-    std::vector<std::pair<std::string, std::string>> module_post_softdep_;
-    std::vector<std::string> module_load_;
-    std::unordered_map<std::string, std::string> module_options_;
-    std::set<std::string> module_blocklist_;
+    // These fields are initialized by the constructor and never modified. They are
+    // read without locking by the worker threads in LoadModulesParallel(), so const
+    // is what makes that safe.
+    const std::vector<std::pair<std::string, std::string>> module_aliases_;
+    const std::unordered_map<std::string, std::vector<std::string>> module_deps_;
+    const std::vector<std::pair<std::string, std::string>> module_pre_softdep_;
+    const std::vector<std::pair<std::string, std::string>> module_post_softdep_;
+    const std::vector<std::string> module_load_;
+    const std::unordered_map<std::string, std::string> module_options_;
+    const std::set<std::string> module_blocklist_;
 
     std::mutex module_loaded_lock_;
     std::unordered_set<std::string> module_loaded_ GUARDED_BY(module_loaded_lock_);

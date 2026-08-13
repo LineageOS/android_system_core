@@ -53,6 +53,13 @@ base::Result<void> InitModule(const std::string& path_name,
     auto options_iter = module_options.find(CanonicalizeModulePath(path_name));
     if (options_iter != module_options.end()) {
         options = options_iter->second;
+        // Strip the libmodprobe-only token from this copy rather than from
+        // module_options itself: worker threads in LoadModulesParallel() read that
+        // map without holding any lock, so it has to stay read-only once they are
+        // running.
+        if (auto pos = options.find(kLoadSequential); pos != std::string::npos) {
+            options.erase(pos, kLoadSequential.size());
+        }
     }
     if (!parameters.empty()) {
         options += " " + parameters;
