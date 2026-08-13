@@ -40,6 +40,7 @@
 #include <android-base/unique_fd.h>
 
 using android::modprobe::CanonicalizeModulePath;
+using android::modprobe::kLoadSequential;
 
 Modprobe::Modprobe(const std::vector<std::string>& base_paths, const std::string load_file,
                    bool use_blocklist)
@@ -334,17 +335,10 @@ std::vector<std::string> Modprobe::ListModules(const std::string& pattern) {
     return rv;
 }
 
-bool Modprobe::IsLoadSequential(const std::string& module)
-{
-    std::string str = "load_sequential=1";
-    auto it = module_options_[module].find(str);
-
-    if (it != std::string::npos) {
-        module_options_[module].erase(it, it + str.size());
-        return true;
-    }
-
-    return false;
+bool Modprobe::IsLoadSequential(const std::string& module) const {
+    auto it = module_options_.find(module);
+    return it != module_options_.end() &&
+           it->second.find(kLoadSequential) != std::string::npos;
 }
 
 bool Modprobe::GetAllDependencies(const std::string& module,
