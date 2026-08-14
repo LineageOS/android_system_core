@@ -12,16 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use std::{option::Option, path::PathBuf, result::Result::Ok, str::FromStr};
+use std::{collections::HashSet, option::Option, path::PathBuf, result::Result::Ok, str::FromStr};
 
 use argh::FromArgs;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use strum::IntoEnumIterator;
+use strum_macros::EnumIter;
 
+use crate::Error;
 use crate::args::DEFAULT_EXIT_ON_ERROR;
 use crate::args::DEFAULT_IO_DEPTH;
 use crate::args::DEFAULT_MAX_FDS;
-use crate::args::DEFAULT_RECORD_METRICS;
-use crate::Error;
 
 /// prefetch-rs
 #[derive(Eq, PartialEq, Debug, Default, FromArgs)]
@@ -220,10 +221,85 @@ impl FromStr for TracerType {
                     arg_name: "tracing_subsystem".to_owned(),
                     arg_value: s.to_owned(),
                     error: "unknown value".to_owned(),
-                })
+                });
             }
         })
     }
+}
+
+/// Type of metric to record during replay.
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, Eq, PartialEq, Hash, EnumIter)]
+pub enum RecordMetric {
+    /// Number of records prefetched.
+    PrefetchedRecords,
+    /// Total bytes prefetched.
+    PrefetchedBytes,
+    /// Total pages prefetched.
+    PrefetchedPages,
+    /// Execution time of replay in milliseconds.
+    ExecTimeMs,
+}
+
+impl FromStr for RecordMetric {
+    type Err = Error;
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        Ok(match s.trim().to_lowercase().as_str() {
+            "prefetched_records" => Self::PrefetchedRecords,
+            "prefetched_bytes" => Self::PrefetchedBytes,
+            "prefetched_pages" => Self::PrefetchedPages,
+            "exec_time_ms" => Self::ExecTimeMs,
+            _ => {
+                return Err(Error::InvalidArgs {
+                    arg_name: "record_metrics".to_owned(),
+                    arg_value: s.to_owned(),
+                    error: "unknown value".to_owned(),
+                });
+            }
+        })
+    }
+}
+
+impl std::fmt::Display for RecordMetric {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PrefetchedRecords => write!(f, "prefetched_records"),
+            Self::PrefetchedBytes => write!(f, "prefetched_bytes"),
+            Self::PrefetchedPages => write!(f, "prefetched_pages"),
+            Self::ExecTimeMs => write!(f, "exec_time_ms"),
+        }
+    }
+}
+
+impl RecordMetric {
+    pub fn all() -> HashSet<Self> {
+        Self::iter().collect()
+    }
+}
+
+/// Parses comma-separated metric inputs into a set of `RecordMetric` variants.
+fn parse_record_metrics(value: &str) -> Result<HashSet<RecordMetric>, String> {
+    let mut metrics = HashSet::new();
+    let trimmed = value.trim();
+
+    // For backward compatibility. `--record-metrics` used to accept a boolean value,
+    // and "true" means recording all metrics.
+    if trimmed.eq_ignore_ascii_case("true") {
+        return Ok(RecordMetric::all());
+    }
+
+    if trimmed.eq_ignore_ascii_case("false") {
+        return Ok(HashSet::new());
+    }
+
+    for s in trimmed.split(',') {
+        let s = s.trim();
+        if s.is_empty() {
+            continue;
+        }
+        let metric = RecordMetric::from_str(s).map_err(|e| e.to_string())?;
+        metrics.insert(metric);
+    }
+    Ok(metrics)
 }
 
 #[derive(Eq, PartialEq, Debug, Default, FromArgs)]
@@ -257,8 +333,8 @@ pub struct ReplayArgs {
     ///
     /// When enabled, metrics are written to a `.stat` file in the same
     /// location as the input `.pack` file.
-    #[argh(option, default = "DEFAULT_RECORD_METRICS")]
-    pub record_metrics: bool,
+    #[argh(option, default = "HashSet::new()", from_str_fn(parse_record_metrics))]
+    pub record_metrics: HashSet<RecordMetric>,
 
     #[cfg(target_os = "android")]
     /// store build_finger_print to tie the pack format
@@ -297,7 +373,7 @@ impl FromStr for OutputFormat {
                     arg_name: "format".to_owned(),
                     arg_value: s.to_owned(),
                     error: "unknown value".to_owned(),
-                })
+                });
             }
         })
     }
@@ -306,4 +382,23 @@ impl FromStr for OutputFormat {
 /// Build args struct from command line arguments
 pub fn args_from_env() -> MainArgs {
     argh::from_env()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_record_metrics() {
+        assert_eq!(parse_record_metrics("true").unwrap(), RecordMetric::all());
+        assert_eq!(parse_record_metrics("false").unwrap(), HashSet::new());
+        assert_eq!(parse_record_metrics("").unwrap(), HashSet::new());
+
+        let expected: HashSet<RecordMetric> =
+            [RecordMetric::PrefetchedRecords, RecordMetric::ExecTimeMs].into_iter().collect();
+        assert_eq!(parse_record_metrics("prefetched_records,exec_time_ms").unwrap(), expected);
+        assert_eq!(parse_record_metrics(" prefetched_records , exec_time_ms ").unwrap(), expected);
+
+        assert!(parse_record_metrics("invalid_metric").is_err());
+    }
 }
