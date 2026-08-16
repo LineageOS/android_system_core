@@ -73,7 +73,7 @@ TEST(MteStackHistoryUnwindTest, TestOne) {
 
   unwindstack::AndroidLocalUnwinder unwinder;
   unwindstack::ErrorData E;
-  unwinder.Initialize(E);
+  EXPECT_TRUE(unwinder.Initialize(E));
   StackHistoryBuffer shb;
   dump_stack_history(&unwinder, reinterpret_cast<uintptr_t>(&tls[3]), shb, /* nounwind= */ false);
   ASSERT_EQ(shb.entries_size(), 1);
