@@ -1176,13 +1176,21 @@ std::string BootReasonStrToReason(const std::string& boot_reason) {
     //       possibly offer hardware-specific clues from the PMIC.
   }
 
-  // If unknown left over from above, make it "reboot,<boot_reason>"
+  // If unknown left over from above, make it "reboot,<boot_reason>" or "shutdown,<boot_reason>"
   if (ret == "") {
-    ret = "reboot";
-    if (android::base::StartsWith(reason, "reboot")) {
-      reason = reason.substr(strlen("reboot"));
+    if (android::base::StartsWith(reason, "shutdown")) {
+      ret = "shutdown";
+      reason = reason.substr(strlen("shutdown"));
       while ((reason[0] == ',') || (reason[0] == '_')) {
         reason = reason.substr(1);
+      }
+    } else {
+      ret = "reboot";
+      if (android::base::StartsWith(reason, "reboot")) {
+        reason = reason.substr(strlen("reboot"));
+        while ((reason[0] == ',') || (reason[0] == '_')) {
+          reason = reason.substr(1);
+        }
       }
     }
     if (reason != "") {
