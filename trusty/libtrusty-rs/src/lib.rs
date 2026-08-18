@@ -280,7 +280,7 @@ impl TipcChannel {
                         // we don't need to allocate additional space.
                         continue;
                     } else {
-                        buf.truncate(0);
+                        buf.clear();
                         return Err(err);
                     }
                 }
