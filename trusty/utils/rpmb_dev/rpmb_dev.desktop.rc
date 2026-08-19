@@ -23,13 +23,13 @@ service storageproxyd_desktop_ext /vendor/bin/storageproxyd \
 
 # storageproxyd internal boot
 on late-fs && \
-    property:ro.boot.boot_source=internal && \
+    property:ro.boot.boot_source=internal
     start storageproxyd_desktop
 
 # storageproxyd external boot
 on late-fs && \
-    property:ro.boot.boot_source=external && \
-    wait /dev/socket/rpmb_mock_system
+    property:ro.boot.boot_source=external
+    wait /dev/socket/rpmb_mock_desktop
     start storageproxyd_desktop_ext
 
 service rpmb_mock_init_desktop /vendor/bin/rpmb_dev.desktop \
