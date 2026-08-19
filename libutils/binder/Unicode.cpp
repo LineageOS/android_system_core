@@ -437,6 +437,9 @@ ssize_t utf8_to_utf16_length(const uint8_t* u8str, size_t u8len, bool overreadIs
             continue;
         } else {
             uint8_t c2, c3, c4;
+            if (in_end - in < 4) [[unlikely]] {
+                break;
+            }
             if (c >= 0xf8) [[unlikely]] {
                 ALOGW("Invalid UTF-8 leading byte: 0x%02x", c);
             }

@@ -153,6 +153,12 @@ TEST_F(UnicodeTest, UTF8toUTF16TruncatedUTF8) {
         { },                  // Conversion should still work but produce nothing
         "Truncated UTF-8 should return -1 to indicate invalid",
         -1);
+    TestUTF8toUTF16({0xF0, 0x90, 0x80},  // Truncated U+10000 (missing 1 byte)
+                    {}, "Truncated 4-byte UTF-8 should return -1 to indicate invalid", -1);
+    TestUTF8toUTF16({0xF0, 0x90},  // Truncated U+10000 (missing 2 bytes)
+                    {}, "Truncated 4-byte UTF-8 should return -1 to indicate invalid", -1);
+    TestUTF8toUTF16({0xF0},  // Truncated U+10000 (missing 3 bytes)
+                    {}, "Truncated 4-byte UTF-8 should return -1 to indicate invalid", -1);
 }
 
 TEST_F(UnicodeTest, UTF8toUTF16Normal) {
@@ -343,9 +349,20 @@ TEST_F(UnicodeTest, InvalidUtf8OverreadDetected) {
     // An utf8 char starting with \xc4 is two bytes long.
     // Add extra zeros so no extra memory is read in case the code doesn't
     // work as expected.
-    static char utf8[] = "\xc4\x00\x00\x00";
-    ASSERT_DEATH(utf8_to_utf16_length((uint8_t *) utf8, strlen(utf8),
-            true /* overreadIsFatal */), "" /* regex for ASSERT_DEATH */);
+    static char utf8_2b[] = "\xc4\x00\x00\x00";
+    ASSERT_DEATH(
+            utf8_to_utf16_length((uint8_t*)utf8_2b, strlen(utf8_2b), true /* overreadIsFatal */),
+            "" /* regex for ASSERT_DEATH */);
+
+    static char utf8_3b[] = "\xe2\x8c\x00\x00";
+    ASSERT_DEATH(
+            utf8_to_utf16_length((uint8_t*)utf8_3b, strlen(utf8_3b), true /* overreadIsFatal */),
+            "" /* regex for ASSERT_DEATH */);
+
+    static char utf8_4b[] = "\xf0\x90\x80\x00";
+    ASSERT_DEATH(
+            utf8_to_utf16_length((uint8_t*)utf8_4b, strlen(utf8_4b), true /* overreadIsFatal */),
+            "" /* regex for ASSERT_DEATH */);
 }
 
 }
