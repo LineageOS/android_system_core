@@ -15,7 +15,6 @@
 pub(crate) static DEFAULT_IO_DEPTH: u16 = 2;
 pub(crate) static DEFAULT_MAX_FDS: u16 = 128;
 pub(crate) static DEFAULT_EXIT_ON_ERROR: bool = false;
-pub(crate) static DEFAULT_RECORD_METRICS: bool = false;
 
 mod args_argh;
 use args_argh as args_internal;
@@ -25,6 +24,7 @@ use std::path::PathBuf;
 use std::process::exit;
 
 pub use args_internal::OutputFormat;
+pub use args_internal::RecordMetric;
 pub use args_internal::ReplayArgs;
 pub use args_internal::TracerType;
 pub use args_internal::{DumpArgs, MainArgs, RecordArgs, SubCommands};
