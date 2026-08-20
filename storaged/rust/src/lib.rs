@@ -14,6 +14,7 @@
 
 #![allow(missing_docs)]
 
+pub mod uid_io_stats;
 pub mod utils;
 
 pub use utils::log_console_perf_history;
