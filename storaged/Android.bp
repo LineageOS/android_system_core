@@ -217,13 +217,13 @@ rust_library {
         "libprotobuf",
         "libstoraged_proto_rust",
         "libcrc32fast",
+        "liblog_rust",
     ],
     target: {
         android: {
             rustlibs: [
                 "libbinder_rs",
                 "android.hardware.health-V5-rust",
-                "liblog_rust",
                 "storaged_aidl_interface-rust",
                 "packagemanager_aidl-rust",
                 "android.os.permissions_aidl-rust",
