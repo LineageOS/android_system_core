@@ -32,9 +32,9 @@ constexpr char kTempFile[] = "/data/local/tmp/appfuse_test_dump";
 
 void OpenTempFile(android::base::unique_fd* fd) {
   fd->reset(open(kTempFile, O_CREAT | O_RDWR, 0600));
-  ASSERT_NE(-1, *fd) << strerror(errno);
+  ASSERT_NE(-1, fd->get()) << strerror(errno);
   unlink(kTempFile);
-  ASSERT_NE(-1, *fd) << strerror(errno);
+  ASSERT_NE(-1, fd->get()) << strerror(errno);
 }
 
 void TestReadInvalidLength(size_t headerSize, size_t write_size) {
@@ -44,10 +44,10 @@ void TestReadInvalidLength(size_t headerSize, size_t write_size) {
   char buffer[std::max(headerSize, sizeof(FuseRequest))];
   FuseRequest* const packet = reinterpret_cast<FuseRequest*>(buffer);
   packet->header.len = headerSize;
-  ASSERT_NE(-1, write(fd, packet, write_size)) << strerror(errno);
+  ASSERT_NE(-1, write(fd.get(), packet, write_size)) << strerror(errno);
 
-  lseek(fd, 0, SEEK_SET);
-  EXPECT_FALSE(packet->Read(fd));
+  lseek(fd.get(), 0, SEEK_SET);
+  EXPECT_FALSE(packet->Read(fd.get()));
 }
 
 void TestWriteInvalidLength(size_t size) {
@@ -57,7 +57,7 @@ void TestWriteInvalidLength(size_t size) {
   char buffer[std::max(size, sizeof(FuseRequest))];
   FuseRequest* const packet = reinterpret_cast<FuseRequest*>(buffer);
   packet->header.len = size;
-  EXPECT_FALSE(packet->Write(fd));
+  EXPECT_FALSE(packet->Write(fd.get()));
 }
 
 // Use FuseRequest as a template instance of FuseMessage.
@@ -76,12 +76,12 @@ TEST(FuseMessageTest, ReadAndWrite) {
   request.header.pid = 6;
   strcpy(request.lookup_name, "test");
 
-  ASSERT_TRUE(request.Write(fd));
+  ASSERT_TRUE(request.Write(fd.get()));
 
   memset(&request, 0, sizeof(FuseRequest));
-  lseek(fd, 0, SEEK_SET);
+  lseek(fd.get(), 0, SEEK_SET);
 
-  ASSERT_TRUE(request.Read(fd));
+  ASSERT_TRUE(request.Read(fd.get()));
   EXPECT_EQ(sizeof(FuseRequest), request.header.len);
   EXPECT_EQ(1u, request.header.opcode);
   EXPECT_EQ(2u, request.header.unique);
@@ -199,13 +199,13 @@ TEST(SetupMessageSocketsTest, Stress) {
     std::thread thread([&fds] {
         FuseRequest request;
         for (int i = 0; i < kCount; ++i) {
-            ASSERT_TRUE(request.Read(fds[1]));
+            ASSERT_TRUE(request.Read(fds[1].get()));
             usleep(1000);
         }
     });
 
     for (int i = 0; i < kCount; ++i) {
-        ASSERT_TRUE(request.Write(fds[0]));
+        ASSERT_TRUE(request.Write(fds[0].get()));
     }
 
     thread.join();

@@ -68,10 +68,10 @@ class FuseBridgeLoopTest : public ::testing::Test {
     request_.header.opcode = opcode;
     request_.header.len = sizeof(fuse_in_header);
     request_.header.unique = 1;
-    ASSERT_TRUE(request_.Write(dev_sockets_[0]));
+    ASSERT_TRUE(request_.Write(dev_sockets_[0].get()));
 
     memset(&response_, 0, sizeof(FuseResponse));
-    ASSERT_TRUE(response_.Read(dev_sockets_[0]));
+    ASSERT_TRUE(response_.Read(dev_sockets_[0].get()));
     EXPECT_EQ(-ENOSYS, response_.header.error);
   }
 
@@ -82,10 +82,10 @@ class FuseBridgeLoopTest : public ::testing::Test {
     request_.header.opcode = opcode;
     request_.header.unique = opcode; // Use opcode as unique.
     request_.header.len = sizeof(fuse_in_header);
-    ASSERT_TRUE(request_.Write(dev_sockets_[0]));
+    ASSERT_TRUE(request_.Write(dev_sockets_[0].get()));
 
     memset(&request_, 0, sizeof(FuseRequest));
-    ASSERT_TRUE(request_.Read(proxy_sockets_[1]));
+    ASSERT_TRUE(request_.Read(proxy_sockets_[1].get()));
     EXPECT_EQ(opcode, request_.header.opcode);
     EXPECT_EQ(opcode, request_.header.unique);
 
@@ -93,10 +93,10 @@ class FuseBridgeLoopTest : public ::testing::Test {
     response_.header.len = sizeof(fuse_out_header);
     response_.header.unique = opcode;  // Use opcode as unique.
     response_.header.error = kFuseSuccess;
-    ASSERT_TRUE(response_.Write(proxy_sockets_[1]));
+    ASSERT_TRUE(response_.Write(proxy_sockets_[1].get()));
 
     memset(&response_, 0, sizeof(FuseResponse));
-    ASSERT_TRUE(response_.Read(dev_sockets_[0]));
+    ASSERT_TRUE(response_.Read(dev_sockets_[0].get()));
     EXPECT_EQ(opcode, response_.header.unique);
     EXPECT_EQ(kFuseSuccess, response_.header.error);
   }
@@ -108,7 +108,7 @@ class FuseBridgeLoopTest : public ::testing::Test {
     request_.header.len = sizeof(fuse_in_header) + sizeof(fuse_init_in);
     request_.init_in.major = FUSE_KERNEL_VERSION;
     request_.init_in.minor = FUSE_KERNEL_MINOR_VERSION;
-    ASSERT_TRUE(request_.Write(dev_sockets_[0]));
+    ASSERT_TRUE(request_.Write(dev_sockets_[0].get()));
   }
 
   void Close() {
@@ -133,7 +133,7 @@ TEST_F(FuseBridgeLoopTest, FuseInit) {
   SendInitRequest(1u);
 
   memset(&response_, 0, sizeof(FuseResponse));
-  ASSERT_TRUE(response_.Read(dev_sockets_[0]));
+  ASSERT_TRUE(response_.Read(dev_sockets_[0].get()));
   EXPECT_EQ(kFuseSuccess, response_.header.error);
   EXPECT_EQ(1u, response_.header.unique);
 
@@ -147,12 +147,12 @@ TEST_F(FuseBridgeLoopTest, FuseForget) {
   request_.header.opcode = FUSE_FORGET;
   request_.header.unique = 1u;
   request_.header.len = sizeof(fuse_in_header) + sizeof(fuse_forget_in);
-  ASSERT_TRUE(request_.Write(dev_sockets_[0]));
+  ASSERT_TRUE(request_.Write(dev_sockets_[0].get()));
 
   SendInitRequest(2u);
 
   memset(&response_, 0, sizeof(FuseResponse));
-  ASSERT_TRUE(response_.Read(dev_sockets_[0]));
+  ASSERT_TRUE(response_.Read(dev_sockets_[0].get()));
   EXPECT_EQ(2u, response_.header.unique) <<
       "The loop must not respond to FUSE_FORGET";
 }
