@@ -14,10 +14,17 @@
 
 #![allow(missing_docs)]
 
+pub mod disk_stats;
+pub mod health;
+pub mod stream_stats;
 pub mod uid_io_stats;
 pub mod utils;
 
+pub use disk_stats::{DiskStats, DiskStatsMonitor};
+#[cfg(target_os = "android")]
+pub use health::HealthService;
+pub use health::{HealthInterface, StorageInfoSummary};
+pub use stream_stats::StreamStats;
 pub use utils::log_console_perf_history;
-
 #[cfg(target_os = "android")]
 pub use utils::{cmp_uid_info, log_console_running_uids_info, sort_running_uids_info};
