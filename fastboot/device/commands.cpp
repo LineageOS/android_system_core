@@ -668,12 +668,12 @@ bool GsiHandler(FastbootDevice* device, const std::vector<std::string>& args) {
     }
 
     if (args[1] == "wipe") {
-        if (auto res = android::gsi::UninstallGsi(); !res.ok()) {
-            return device->WriteStatus(FastbootResult::FAIL, res.error().message());
+        if (!android::gsi::UninstallGsi()) {
+            return device->WriteStatus(FastbootResult::FAIL, strerror(errno));
         }
     } else if (args[1] == "disable") {
-        if (auto res = android::gsi::DisableGsi(); !res.ok()) {
-            return device->WriteStatus(FastbootResult::FAIL, res.error().message());
+        if (!android::gsi::DisableGsi()) {
+            return device->WriteStatus(FastbootResult::FAIL, strerror(errno));
         }
     } else if (args[1] == "status") {
         std::string active_dsu;
