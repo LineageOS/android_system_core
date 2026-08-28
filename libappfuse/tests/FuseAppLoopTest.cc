@@ -102,8 +102,8 @@ class FuseAppLoopTest : public ::testing::Test {
     request_.Reset(data_size, code, 1);
     request_.header.nodeid = 10;
 
-    ASSERT_TRUE(request_.Write(sockets_[0]));
-    ASSERT_TRUE(response_.Read(sockets_[0]));
+    ASSERT_TRUE(request_.Write(sockets_[0].get()));
+    ASSERT_TRUE(response_.Read(sockets_[0].get()));
 
     Close();
 
@@ -286,8 +286,8 @@ TEST_F(FuseAppLoopTest, Break) {
     // Ensure that the loop started.
     request_.Reset(sizeof(fuse_open_in), FUSE_OPEN, 1);
     request_.header.nodeid = 10;
-    ASSERT_TRUE(request_.Write(sockets_[0]));
-    ASSERT_TRUE(response_.Read(sockets_[0]));
+    ASSERT_TRUE(request_.Write(sockets_[0].get()));
+    ASSERT_TRUE(response_.Read(sockets_[0].get()));
 
     loop_->Break();
     if (thread_.joinable()) {

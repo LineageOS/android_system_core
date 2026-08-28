@@ -26,7 +26,8 @@ EpollController::EpollController(base::unique_fd&& poll_fd) : poll_fd_(std::move
 
 bool EpollController::Wait(size_t event_count) {
     events_.resize(event_count);
-    const int result = TEMP_FAILURE_RETRY(epoll_wait(poll_fd_, events_.data(), event_count, -1));
+    const int result =
+        TEMP_FAILURE_RETRY(epoll_wait(poll_fd_.get(), events_.data(), event_count, -1));
     if (result == -1) {
         PLOG(ERROR) << "Failed to wait for epoll";
         return false;
@@ -56,7 +57,7 @@ bool EpollController::InvokeControl(int op, int fd, int events, void* data) cons
     memset(&event, 0, sizeof(event));
     event.events = events;
     event.data.ptr = data;
-    if (epoll_ctl(poll_fd_, op, fd, &event) == -1) {
+    if (epoll_ctl(poll_fd_.get(), op, fd, &event) == -1) {
         PLOG(ERROR) << "epoll_ctl() error op=" << op;
         return false;
     }

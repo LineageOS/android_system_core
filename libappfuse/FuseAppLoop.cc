@@ -135,7 +135,7 @@ FuseAppLoop::FuseAppLoop(base::unique_fd&& fd) : fd_(std::move(fd)) {}
 
 void FuseAppLoop::Break() {
     const int64_t value = 1;
-    if (write(break_fd_, &value, sizeof(value)) == -1) {
+    if (write(break_fd_.get(), &value, sizeof(value)) == -1) {
         PLOG(ERROR) << "Failed to send a break event";
     }
 }
@@ -148,7 +148,7 @@ bool FuseAppLoop::ReplySimple(uint64_t unique, int32_t result) {
     }
     FuseSimpleResponse response;
     response.Reset(0, result, unique);
-    return response.Write(fd_);
+    return response.Write(fd_.get());
 }
 
 bool FuseAppLoop::ReplyLookup(uint64_t unique, uint64_t inode, int64_t size) {
@@ -160,7 +160,7 @@ bool FuseAppLoop::ReplyLookup(uint64_t unique, uint64_t inode, int64_t size) {
     response.entry_out.attr.ino = inode;
     response.entry_out.attr.mode = S_IFREG | 0777;
     response.entry_out.attr.size = size;
-    return response.Write(fd_);
+    return response.Write(fd_.get());
 }
 
 bool FuseAppLoop::ReplyGetAttr(uint64_t unique, uint64_t inode, int64_t size, int mode) {
@@ -171,14 +171,14 @@ bool FuseAppLoop::ReplyGetAttr(uint64_t unique, uint64_t inode, int64_t size, in
     response.attr_out.attr.ino = inode;
     response.attr_out.attr.mode = mode;
     response.attr_out.attr.size = size;
-    return response.Write(fd_);
+    return response.Write(fd_.get());
 }
 
 bool FuseAppLoop::ReplyOpen(uint64_t unique, uint64_t fh) {
     FuseSimpleResponse response;
     response.Reset(sizeof(fuse_open_out), kFuseSuccess, unique);
     response.open_out.fh = fh;
-    return response.Write(fd_);
+    return response.Write(fd_.get());
 }
 
 bool FuseAppLoop::ReplyWrite(uint64_t unique, uint32_t size) {
@@ -186,14 +186,14 @@ bool FuseAppLoop::ReplyWrite(uint64_t unique, uint32_t size) {
     FuseSimpleResponse response;
     response.Reset(sizeof(fuse_write_out), kFuseSuccess, unique);
     response.write_out.size = size;
-    return response.Write(fd_);
+    return response.Write(fd_.get());
 }
 
 bool FuseAppLoop::ReplyRead(uint64_t unique, uint32_t size, const void* data) {
     CHECK(size <= kFuseMaxRead);
     FuseSimpleResponse response;
     response.ResetHeader(size, kFuseSuccess, unique);
-    return response.WriteWithBody(fd_, sizeof(FuseResponse), data);
+    return response.WriteWithBody(fd_.get(), sizeof(FuseResponse), data);
 }
 
 void FuseAppLoop::Start(FuseAppLoopCallback* callback) {
@@ -213,10 +213,10 @@ void FuseAppLoop::Start(FuseAppLoopCallback* callback) {
     int break_event;
 
     std::unique_ptr<EpollController> epoll_controller(new EpollController(std::move(epoll_fd)));
-    if (!epoll_controller->AddFd(fd_, EPOLLIN, &last_event)) {
+    if (!epoll_controller->AddFd(fd_.get(), EPOLLIN, &last_event)) {
         return;
     }
-    if (!epoll_controller->AddFd(break_fd_, EPOLLIN, &break_event)) {
+    if (!epoll_controller->AddFd(break_fd_.get(), EPOLLIN, &break_event)) {
         return;
     }
 
@@ -236,7 +236,7 @@ void FuseAppLoop::Start(FuseAppLoopCallback* callback) {
             break;
         }
 
-        if (!HandleMessage(this, &buffer, fd_, callback)) {
+        if (!HandleMessage(this, &buffer, fd_.get(), callback)) {
             break;
         }
     }
