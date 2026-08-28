@@ -24,6 +24,7 @@ rust_bindgen {
     crate_name: "statspull_bindgen",
     host_supported: true,
     visibility: [
+        "//frameworks/native/services/aisealhostservice",
         "//frameworks/proto_logging/stats/stats_log_api_gen",
         "//packages/modules:__subpackages__",
         "//system/memory/guardian",
