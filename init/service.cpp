@@ -100,12 +100,12 @@ static Result<std::string> ComputeContextFromExecutable(const std::string& servi
         free(new_con);
     }
     if (rc == 0 && computed_context == mycon.get()) {
-        std::string error = StringPrintf(
-                "File %s (labeled \"%s\") has incorrect label or no domain transition from %s to "
-                "another SELinux domain defined. Have you configured your "
+        std::string error = StrCat(
+                "File ", service_path, " (labeled \"", filecon.get(),
+                "\") has incorrect label or no domain transition from ", mycon.get(),
+                " to another SELinux domain defined. Have you configured your "
                 "service correctly? https://source.android.com/security/selinux/"
-                "device-policy#label_new_services_and_address_denials",
-                service_path.c_str(), filecon.get(), mycon.get());
+                "device-policy#label_new_services_and_address_denials");
         if (security_getenforce() != 0) {
             return Error() << error;
         }
