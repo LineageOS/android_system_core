@@ -481,145 +481,6 @@ static void SetTagCheckingLevelSync() {}
 static void SetTagCheckingLevelAsync() {}
 #endif
 
-struct SizeParamCrasherTest : CrasherTest, testing::WithParamInterface<size_t> {};
-
-INSTANTIATE_TEST_SUITE_P(Sizes, SizeParamCrasherTest, testing::Values(0, 16, 131072));
-
-TEST_P(SizeParamCrasherTest, mte_uaf) {
-#if !defined(__aarch64__)
-  GTEST_SKIP() << "Requires aarch64";
-#endif
-
-  if (!mte_supported() || !mte_enabled()) {
-    GTEST_SKIP() << "Requires MTE";
-  }
-
-  // Any UAF on a zero-sized allocation will be out-of-bounds so it won't be reported.
-  if (GetParam() == 0) {
-    return;
-  }
-
-  StartProcess([&]() {
-    SetTagCheckingLevelSync();
-    volatile int* p = (volatile int*)malloc(GetParam());
-    free((void *)p);
-    p[0] = 42;
-  });
-
-  unique_fd output_fd;
-  StartIntercept(&output_fd);
-  FinishCrasher();
-  AssertDeath(SIGSEGV);
-  ASSERT_NO_FATAL_FAILURE(FinishIntercept());
-
-  std::string result;
-  ConsumeFd(std::move(output_fd), &result);
-
-  ASSERT_MATCH(result, "Memory tags around the fault address");
-  ASSERT_MATCH(result, R"(signal 11 \(SIGSEGV\))");
-  ASSERT_MATCH(result, R"(Cause: \[MTE\]: Use After Free, 0 bytes into a )" +
-                           std::to_string(GetParam()) + R"(-byte allocation)");
-  ASSERT_MATCH(result, R"(deallocated by thread .*?\n.*#00 pc)");
-  ASSERT_MATCH(result, R"((^|\s)allocated by thread .*?\n.*#00 pc)");
-}
-
-TEST_P(SizeParamCrasherTest, mte_oob_uaf) {
-#if !defined(__aarch64__)
-  GTEST_SKIP() << "Requires aarch64";
-#endif
-
-  if (!mte_supported() || !mte_enabled()) {
-    GTEST_SKIP() << "Requires MTE";
-  }
-
-  StartProcess([&]() {
-    SetTagCheckingLevelSync();
-    volatile int* p = (volatile int*)malloc(GetParam());
-    free((void *)p);
-    p[-1] = 42;
-  });
-
-  unique_fd output_fd;
-  StartIntercept(&output_fd);
-  FinishCrasher();
-  AssertDeath(SIGSEGV);
-  ASSERT_NO_FATAL_FAILURE(FinishIntercept());
-
-  std::string result;
-  ConsumeFd(std::move(output_fd), &result);
-
-  ASSERT_MATCH(result, R"(signal 11 \(SIGSEGV\))");
-  ASSERT_NOT_MATCH(result, R"(Cause: \[MTE\]: Use After Free, 4 bytes left)");
-}
-
-TEST_P(SizeParamCrasherTest, mte_overflow) {
-#if !defined(__aarch64__)
-  GTEST_SKIP() << "Requires aarch64";
-#endif
-
-  if (!mte_supported() || !mte_enabled()) {
-    GTEST_SKIP() << "Requires MTE";
-  }
-
-  StartProcess([&]() {
-    SetTagCheckingLevelSync();
-    volatile char* p = (volatile char*)malloc(GetParam());
-    p[GetParam()] = 42;
-  });
-
-  unique_fd output_fd;
-  StartIntercept(&output_fd);
-  FinishCrasher();
-  AssertDeath(SIGSEGV);
-  ASSERT_NO_FATAL_FAILURE(FinishIntercept());
-
-  std::string result;
-  ConsumeFd(std::move(output_fd), &result);
-
-  // Tagging is not used for overflow protection in the scudo secondary (guard pages are used
-  // instead).
-  if (GetParam() < 0x10000) {
-    ASSERT_MATCH(result, "Memory tags around the fault address");
-  }
-
-  ASSERT_MATCH(result, R"(signal 11 \(SIGSEGV\))");
-  ASSERT_MATCH(result, R"(Cause: \[MTE\]: Buffer Overflow, 0 bytes right of a )" +
-                           std::to_string(GetParam()) + R"(-byte allocation)");
-  ASSERT_MATCH(result, R"((^|\s)allocated by thread .*?\n.*#00 pc)");
-}
-
-TEST_P(SizeParamCrasherTest, mte_underflow) {
-#if !defined(__aarch64__)
-  GTEST_SKIP() << "Requires aarch64";
-#endif
-
-  if (!mte_supported() || !mte_enabled()) {
-    GTEST_SKIP() << "Requires MTE";
-  }
-
-  StartProcess([&]() {
-    SetTagCheckingLevelSync();
-    volatile int* p = (volatile int*)malloc(GetParam());
-    p[-1] = 42;
-  });
-
-  unique_fd output_fd;
-  StartIntercept(&output_fd);
-  FinishCrasher();
-  AssertDeath(SIGSEGV);
-  ASSERT_NO_FATAL_FAILURE(FinishIntercept());
-
-  std::string result;
-  ConsumeFd(std::move(output_fd), &result);
-
-  ASSERT_MATCH(result, R"(signal 11 \(SIGSEGV\), code 9 \(SEGV_MTESERR\))");
-  ASSERT_MATCH(result, R"(Cause: \[MTE\]: Buffer Underflow, 4 bytes left of a )" +
-                           std::to_string(GetParam()) + R"(-byte allocation)");
-  ASSERT_MATCH(result, R"((^|\s)allocated by thread .*
-      #00 pc)");
-  ASSERT_MATCH(result, "Memory tags around the fault address");
-}
-
 __attribute__((noinline)) void mte_illegal_setjmp_helper(jmp_buf& jump_buf) {
   // This frame is at least 8 bytes for storing and restoring the LR before the
   // setjmp below. So this can never get an empty stack frame, even if we omit
@@ -797,7 +658,7 @@ TEST_F(CrasherTest, mte_register_tag_dump) {
   ASSERT_MATCH(result, R"(memory near x0:
 .*
 .*
-    01.............0 0000000000000000 0000000000000000  ................
+    01.............0 0000000000000000 0000000000000000  ................  .*
     00.............0)");
 }
 
@@ -1487,6 +1348,228 @@ TEST_F(CrasherTest, seccomp_crash) {
   ASSERT_BACKTRACE_FRAME(result, "abort");
 }
 
+TEST_F(CrasherTest, seccomp_segv) {
+  StartProcess([]() { *reinterpret_cast<volatile char*>(0xdead) = '1'; }, &seccomp_fork);
+
+  unique_fd output_fd;
+  StartIntercept(&output_fd);
+  FinishCrasher();
+  AssertDeath(SIGSEGV);
+  ASSERT_NO_FATAL_FAILURE(FinishIntercept());
+
+  std::string result;
+  ConsumeFd(std::move(output_fd), &result);
+  ASSERT_MATCH(result, R"(signal 11 \(SIGSEGV\), code 1 \(SEGV_MAPERR\), fault addr 0x0+dead)");
+}
+
+struct SizeParamCrasherTest : CrasherTest, testing::WithParamInterface<std::tuple<size_t, bool>> {};
+
+INSTANTIATE_TEST_SUITE_P(Sizes, SizeParamCrasherTest,
+                         testing::Combine(testing::Values(0, 16, 131072),
+                                          /* seccomp */ testing::Bool()),
+                         [](const testing::TestParamInfo<std::tuple<size_t, bool>>& info) {
+                           std::string name = std::to_string(std::get<0>(info.param)) + "Bytes";
+                           if (std::get<1>(info.param)) {
+                             name += "Seccomp";
+                           }
+                           return name;
+                         });
+
+TEST_P(SizeParamCrasherTest, mte_uaf) {
+#if !defined(__aarch64__)
+  GTEST_SKIP() << "Requires aarch64";
+#endif
+
+  if (!mte_supported() || !mte_enabled()) {
+    GTEST_SKIP() << "Requires MTE";
+  }
+
+  // Any UAF on a zero-sized allocation will be out-of-bounds so it won't be reported.
+  size_t size = std::get<0>(GetParam());
+  if (size == 0) {
+    return;
+  }
+
+  std::function<pid_t()> fork_func;
+  if (!std::get<1>(GetParam())) {
+    fork_func = fork;
+  } else {
+    fork_func = seccomp_fork;
+  }
+  StartProcess(
+      [&]() {
+        SetTagCheckingLevelSync();
+        volatile int* p = (volatile int*)malloc(size);
+        free((void*)p);
+        p[0] = 42;
+      },
+      fork_func);
+
+  unique_fd output_fd;
+  StartIntercept(&output_fd);
+  FinishCrasher();
+  AssertDeath(SIGSEGV);
+  ASSERT_NO_FATAL_FAILURE(FinishIntercept());
+
+  std::string result;
+  ConsumeFd(std::move(output_fd), &result);
+
+  if (size != 131072) {
+    // This is a secondary allocation which isn't tagged, so there is a
+    // chance there are no tags present around the fault address.
+    ASSERT_MATCH(result, "Memory tags around the fault address");
+  }
+  ASSERT_MATCH(result, R"(signal 11 \(SIGSEGV\))");
+  ASSERT_MATCH(result, R"(Cause: \[MTE\]: Use After Free, 0 bytes into a )" + std::to_string(size) +
+                           R"(-byte allocation)");
+  ASSERT_MATCH(result, R"(deallocated by thread .*?\n.*#00 pc)");
+  ASSERT_MATCH(result, R"((^|\s)allocated by thread .*?\n.*#00 pc)");
+}
+
+TEST_P(SizeParamCrasherTest, mte_oob_uaf) {
+#if !defined(__aarch64__)
+  GTEST_SKIP() << "Requires aarch64";
+#endif
+
+  if (!mte_supported() || !mte_enabled()) {
+    GTEST_SKIP() << "Requires MTE";
+  }
+
+  std::function<pid_t()> fork_func;
+  if (!std::get<1>(GetParam())) {
+    fork_func = fork;
+  } else {
+    fork_func = seccomp_fork;
+  }
+  StartProcess(
+      [&]() {
+        SetTagCheckingLevelSync();
+        volatile int* p = (volatile int*)malloc(std::get<0>(GetParam()));
+        free((void*)p);
+        p[-1] = 42;
+      },
+      fork_func);
+
+  unique_fd output_fd;
+  StartIntercept(&output_fd);
+  FinishCrasher();
+  AssertDeath(SIGSEGV);
+  ASSERT_NO_FATAL_FAILURE(FinishIntercept());
+
+  std::string result;
+  ConsumeFd(std::move(output_fd), &result);
+
+  ASSERT_MATCH(result, R"(signal 11 \(SIGSEGV\))");
+  ASSERT_NOT_MATCH(result, R"(Cause: \[MTE\]: Use After Free, 4 bytes left)");
+}
+
+TEST_P(SizeParamCrasherTest, mte_overflow) {
+#if !defined(__aarch64__)
+  GTEST_SKIP() << "Requires aarch64";
+#endif
+
+  if (!mte_supported() || !mte_enabled()) {
+    GTEST_SKIP() << "Requires MTE";
+  }
+
+  size_t size = std::get<0>(GetParam());
+
+  std::function<pid_t()> fork_func;
+  if (!std::get<1>(GetParam())) {
+    fork_func = fork;
+  } else {
+    fork_func = seccomp_fork;
+  }
+  StartProcess(
+      [&]() {
+        SetTagCheckingLevelSync();
+        volatile char* p = (volatile char*)malloc(size);
+        p[size] = 42;
+      },
+      fork_func);
+
+  unique_fd output_fd;
+  StartIntercept(&output_fd);
+  FinishCrasher();
+  AssertDeath(SIGSEGV);
+  ASSERT_NO_FATAL_FAILURE(FinishIntercept());
+
+  std::string result;
+  ConsumeFd(std::move(output_fd), &result);
+
+  // Tagging is not used for overflow protection in the scudo secondary (guard pages are used
+  // instead).
+  if (size < 0x10000) {
+    ASSERT_MATCH(result, "Memory tags around the fault address");
+  }
+
+  ASSERT_MATCH(result, R"(signal 11 \(SIGSEGV\))");
+  ASSERT_MATCH(result, R"(Cause: \[MTE\]: Buffer Overflow, 0 bytes right of a )" +
+                           std::to_string(size) + R"(-byte allocation)");
+  ASSERT_MATCH(result, R"((^|\s)allocated by thread .*?\n.*#00 pc)");
+}
+
+TEST_P(SizeParamCrasherTest, mte_underflow) {
+#if !defined(__aarch64__)
+  GTEST_SKIP() << "Requires aarch64";
+#endif
+
+  if (!mte_supported() || !mte_enabled()) {
+    GTEST_SKIP() << "Requires MTE";
+  }
+
+  size_t size = std::get<0>(GetParam());
+
+  std::function<pid_t()> fork_func;
+  if (!std::get<1>(GetParam())) {
+    fork_func = fork;
+  } else {
+    fork_func = seccomp_fork;
+  }
+  StartProcess(
+      [&]() {
+        SetTagCheckingLevelSync();
+        volatile int* p = (volatile int*)malloc(size);
+        p[-1] = 42;
+      },
+      fork_func);
+
+  unique_fd output_fd;
+  StartIntercept(&output_fd);
+  FinishCrasher();
+  AssertDeath(SIGSEGV);
+  ASSERT_NO_FATAL_FAILURE(FinishIntercept());
+
+  std::string result;
+  ConsumeFd(std::move(output_fd), &result);
+
+  ASSERT_MATCH(result, R"(signal 11 \(SIGSEGV\), code 9 \(SEGV_MTESERR\))");
+  ASSERT_MATCH(result, R"(Cause: \[MTE\]: Buffer Underflow, 4 bytes left of a )" +
+                           std::to_string(size) + R"(-byte allocation)");
+  ASSERT_MATCH(result, R"((^|\s)allocated by thread .*
+      #00 pc)");
+  ASSERT_MATCH(result, "Memory tags around the fault address");
+}
+
+TEST_F(CrasherTest, crash_detail_single_seccomp) {
+  StartProcess(
+      []() {
+        android_register_crash_detail_strs("CRASH_DETAIL_NAME", g_crash_detail_value);
+        abort();
+      },
+      &seccomp_fork);
+
+  unique_fd output_fd;
+  StartIntercept(&output_fd);
+  FinishCrasher();
+  AssertDeath(SIGABRT);
+  ASSERT_NO_FATAL_FAILURE(FinishIntercept());
+
+  std::string result;
+  ConsumeFd(std::move(output_fd), &result);
+  ASSERT_MATCH(result, R"(CRASH_DETAIL_NAME: 'crash_detail_value')");
+}
+
 static pid_t seccomp_fork_rlimit() {
   return seccomp_fork_impl([]() {
     struct rlimit rlim = {
@@ -1603,9 +1686,7 @@ TEST_F(CrasherTest, seccomp_tombstone_thread_abort) {
 
   std::string result;
   ConsumeFd(std::move(output_fd), &result);
-  ASSERT_MATCH(
-      result,
-      R"(signal 6 \(SIGABRT\))");
+  ASSERT_MATCH(result, R"(signal 6 \(SIGABRT\))");
   ASSERT_BACKTRACE_FRAME(result, "abort");
 }
 
@@ -1946,18 +2027,12 @@ TEST_P(GwpAsanCrasherTest, run_gwp_asan_test) {
   std::string result;
   ConsumeFd(std::move(output_fd), &result);
 
-  // seccomp forces the fallback handler, which doesn't print GWP-ASan debugging
-  // information. Make sure the recovery still works, but the report won't be
-  // hugely useful, it looks like a regular SEGV.
-  bool seccomp = std::get<2>(GetParam());
-  if (!seccomp) {
-    ASSERT_MATCH(result, R"(signal 11 \(SIGSEGV\), code 2 \(SEGV_ACCERR\))");
-    ASSERT_MATCH(result, R"(Cause: \[GWP-ASan\]: )" + params.cause_needle);
-    if (params.free_before_access) {
-      ASSERT_MATCH(result, R"(deallocated by thread .*\n.*#00 pc)");
-    }
-    ASSERT_MATCH(result, R"((^|\s)allocated by thread .*\n.*#00 pc)");
+  ASSERT_MATCH(result, R"(signal 11 \(SIGSEGV\), code 2 \(SEGV_ACCERR\))");
+  ASSERT_MATCH(result, R"(Cause: \[GWP-ASan\]: )" + params.cause_needle);
+  if (params.free_before_access) {
+    ASSERT_MATCH(result, R"(deallocated by thread .*\n.*#00 pc)");
   }
+  ASSERT_MATCH(result, R"((^|\s)allocated by thread .*\n.*#00 pc)");
 }
 
 TEST_P(GwpAsanCrasherTest, DISABLED_run_gwp_asan_test) {
@@ -3126,18 +3201,13 @@ TEST_F(CrasherTest, verify_header) {
   std::string result;
   ConsumeFd(std::move(output_fd), &result);
 
-  std::string match_str = android::base::StringPrintf(
-      "Build fingerprint: '%s'\n",
-      android::base::GetProperty("ro.build.fingerprint", "unknown").c_str());
-
   utsname buf;
   ASSERT_EQ(0, uname(&buf));
-  match_str += android::base::StringPrintf("Kernel Release: '%s'\n", buf.release);
 
-  match_str += android::base::StringPrintf(
-      "Revision: '%s'\n", android::base::GetProperty("ro.revision", "unknown").c_str());
-
-  match_str += android::base::StringPrintf("ABI: '%s'\n", ABI_STRING);
+  std::string match_str =
+      std::format(R"(Build fingerprint: '{}'\nKernel Release: '{}'\nRevision: '{}'\nABI: '{}'\n)",
+                  android::base::GetProperty("ro.build.fingerprint", "unknown"), buf.release,
+                  android::base::GetProperty("ro.revision", "unknown"), ABI_STRING);
 
   ASSERT_MATCH(result, match_str);
 }

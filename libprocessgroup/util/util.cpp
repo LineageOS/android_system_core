@@ -16,9 +16,8 @@
 
 #include <processgroup/util.h>
 
-#include <algorithm>
-#include <iterator>
 #include <optional>
+#include <set>
 #include <string_view>
 
 #include <mntent.h>
@@ -26,44 +25,24 @@
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/properties.h>
-#include <android-base/stringprintf.h>
+#include <android-base/strings.h>
 #include <json/reader.h>
 #include <json/value.h>
 
 #include "../internal.h"
 
 using android::base::GetUintProperty;
+using android::base::Split;
+using android::base::StrCat;
 
 namespace {
 
 constexpr const char* CGROUPS_DESC_FILE = "/etc/cgroups.json";
 constexpr const char* CGROUPS_DESC_VENDOR_FILE = "/vendor/etc/cgroups.json";
-constexpr const char* TEMPLATE_CGROUPS_DESC_API_FILE = "/etc/task_profiles/cgroups_%u.json";
 
 // This should match the publicly declared value in processgroup.h,
 // but we don't want this library to depend on libprocessgroup.
 constexpr std::string CGROUPV2_HIERARCHY_NAME_INTERNAL = "cgroup2";
-
-const char SEP = '/';
-
-std::string DeduplicateAndTrimSeparators(const std::string& path) {
-    bool lastWasSep = false;
-    std::string ret;
-
-    std::copy_if(path.begin(), path.end(), std::back_inserter(ret), [&lastWasSep](char c) {
-        if (lastWasSep) {
-            if (c == SEP) return false;
-            lastWasSep = false;
-        } else if (c == SEP) {
-            lastWasSep = true;
-        }
-        return true;
-    });
-
-    if (ret.length() > 1 && ret.back() == SEP) ret.pop_back();
-
-    return ret;
-}
 
 void MergeCgroupToDescriptors(CgroupDescriptorMap* descriptors, const Json::Value& cgroup,
                               const std::string& name, const std::string& root_path,
@@ -91,15 +70,9 @@ void MergeCgroupToDescriptors(CgroupDescriptorMap* descriptors, const Json::Valu
         controller_flags |= CGROUPRC_CONTROLLER_FLAG_OPTIONAL;
     }
 
-    uint32_t max_activation_depth = UINT32_MAX;
-    if (cgroup.isMember("MaxActivationDepth")) {
-        max_activation_depth = cgroup["MaxActivationDepth"].asUInt();
-    }
-
     CgroupDescriptor descriptor(
             cgroups_version, name, path, std::strtoul(cgroup["Mode"].asString().c_str(), 0, 8),
-            cgroup["UID"].asString(), cgroup["GID"].asString(), controller_flags,
-            max_activation_depth);
+            cgroup["UID"].asString(), cgroup["GID"].asString(), controller_flags);
 
     auto iter = descriptors->find(name);
     if (iter == descriptors->end()) {
@@ -153,19 +126,29 @@ bool ReadDescriptorsFromFile(const std::string& file_name, CgroupDescriptorMap* 
 
 using MountDir = std::string;
 using MountOpts = std::string;
-static std::optional<std::map<MountDir, MountOpts>> ReadCgroupV1Mounts() {
+
+struct CgroupMounts {
+    std::map<MountDir, MountOpts> v1Mounts;
+    std::set<MountDir> v2Mounts;
+};
+
+static std::optional<CgroupMounts> ReadCgroupMounts() {
     FILE* fp = setmntent("/proc/mounts", "r");
     if (fp == nullptr) {
         PLOG(ERROR) << "Failed to read mounts";
         return std::nullopt;
     }
 
-    std::map<MountDir, MountOpts> mounts;
+    CgroupMounts mounts;
     const std::string_view CGROUP_V1_TYPE = "cgroup";
+    const std::string_view CGROUP_V2_TYPE = "cgroup2";
     for (mntent* mentry = getmntent(fp); mentry != nullptr; mentry = getmntent(fp)) {
-        if (mentry->mnt_type && CGROUP_V1_TYPE == mentry->mnt_type &&
-            mentry->mnt_dir && mentry->mnt_opts) {
-            mounts[mentry->mnt_dir] = mentry->mnt_opts;
+        if (mentry->mnt_type && mentry->mnt_dir) {
+            if (CGROUP_V1_TYPE == mentry->mnt_type && mentry->mnt_opts) {
+                mounts.v1Mounts[mentry->mnt_dir] = mentry->mnt_opts;
+            } else if (CGROUP_V2_TYPE == mentry->mnt_type) {
+                mounts.v2Mounts.insert(mentry->mnt_dir);
+            }
         }
     }
     endmntent(fp);
@@ -174,17 +157,6 @@ static std::optional<std::map<MountDir, MountOpts>> ReadCgroupV1Mounts() {
 }
 
 }  // anonymous namespace
-
-
-unsigned int GetCgroupDepth(const std::string& controller_root, const std::string& cgroup_path) {
-    const std::string deduped_root = DeduplicateAndTrimSeparators(controller_root);
-    const std::string deduped_path = DeduplicateAndTrimSeparators(cgroup_path);
-
-    if (deduped_root.empty() || deduped_path.empty() || !deduped_path.starts_with(deduped_root))
-        return 0;
-
-    return std::count(deduped_path.begin() + deduped_root.size(), deduped_path.end(), SEP);
-}
 
 bool ReadDescriptors(CgroupDescriptorMap* descriptors) {
     // load system cgroup descriptors
@@ -196,7 +168,8 @@ bool ReadDescriptors(CgroupDescriptorMap* descriptors) {
     unsigned int api_level = GetUintProperty<unsigned int>("ro.product.first_api_level", 0);
     if (api_level > 0) {
         std::string api_cgroups_path =
-                android::base::StringPrintf(TEMPLATE_CGROUPS_DESC_API_FILE, api_level);
+                android::base::StrCat("/etc/task_profiles/cgroups_",
+                                      std::to_string(api_level), ".json");
         if (!access(api_cgroups_path.c_str(), F_OK) || errno != ENOENT) {
             if (!ReadDescriptorsFromFile(api_cgroups_path, descriptors)) {
                 return false;
@@ -210,21 +183,49 @@ bool ReadDescriptors(CgroupDescriptorMap* descriptors) {
         return false;
     }
 
-    // check for v1 mount/usability status
-    std::optional<std::map<MountDir, MountOpts>> v1Mounts;
+    // check for v1 and v2 mount/usability status
+    std::optional<CgroupMounts> mounts = ReadCgroupMounts();
+    if (!mounts) return false;
+
     for (auto& [name, descriptor] : *descriptors) {
         const CgroupController* const controller = descriptor.controller();
 
-        if (controller->version() != 1) continue;
-
-        // Read only once, and only if we have at least one v1 controller
-        if (!v1Mounts) {
-            v1Mounts = ReadCgroupV1Mounts();
-            if (!v1Mounts) return false;
+        if (controller->version() == 1) {
+            if (const auto it = mounts->v1Mounts.find(controller->path());
+                it != mounts->v1Mounts.end()) {
+                if (it->second.contains(controller->name())) descriptor.set_mounted(true);
+            }
         }
+    }
 
-        if (const auto it = v1Mounts->find(controller->path()); it != v1Mounts->end()) {
-            if (it->second.contains(controller->name())) descriptor.set_mounted(true);
+    // check for v2 activation status
+    const auto cgv2_it = descriptors->find(CGROUPV2_HIERARCHY_NAME_INTERNAL);
+    if (cgv2_it != descriptors->end()) {
+        const std::string& v2_path = cgv2_it->second.controller()->path();
+        if (mounts->v2Mounts.contains(v2_path)) {
+            cgv2_it->second.set_mounted(true);
+
+            std::string subtree_control;
+            std::set<std::string> active_controllers;
+            if (android::base::ReadFileToString(
+                        StrCat(v2_path, "/cgroup.subtree_control"), &subtree_control)) {
+                for (const auto& token : Split(subtree_control, " \t\n\r")) {
+                    if (!token.empty()) {
+                        active_controllers.insert(token);
+                    }
+                }
+            }
+
+            for (auto& [name, descriptor] : *descriptors) {
+                const CgroupController* const controller = descriptor.controller();
+                if (controller->version() == 2 && name != CGROUPV2_HIERARCHY_NAME_INTERNAL) {
+                    if (!(controller->flags() & CGROUPRC_CONTROLLER_FLAG_NEEDS_ACTIVATION)) {
+                        descriptor.set_mounted(true);
+                    } else if (active_controllers.contains(controller->name())) {
+                        descriptor.set_mounted(true);
+                    }
+                }
+            }
         }
     }
 
@@ -234,13 +235,10 @@ bool ReadDescriptors(CgroupDescriptorMap* descriptors) {
 bool ActivateControllers(const std::string& path, const CgroupDescriptorMap& descriptors) {
     for (const auto& [name, descriptor] : descriptors) {
         const uint32_t flags = descriptor.controller()->flags();
-        const uint32_t max_activation_depth = descriptor.controller()->max_activation_depth();
-        const unsigned int depth = GetCgroupDepth(descriptor.controller()->path(), path);
 
-        if (flags & CGROUPRC_CONTROLLER_FLAG_NEEDS_ACTIVATION && depth < max_activation_depth) {
-            std::string str("+");
-            str.append(descriptor.controller()->name());
-            if (!android::base::WriteStringToFile(str, path + "/cgroup.subtree_control")) {
+        if (flags & CGROUPRC_CONTROLLER_FLAG_NEEDS_ACTIVATION) {
+            std::string str = StrCat("+", descriptor.controller()->name());
+            if (!android::base::WriteStringToFile(str, StrCat(path, "/cgroup.subtree_control"))) {
                 if (flags & CGROUPRC_CONTROLLER_FLAG_OPTIONAL) {
                     PLOG(WARNING) << "Activation of cgroup controller " << str
                                   << " failed in path " << path;

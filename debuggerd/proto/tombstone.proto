@@ -139,7 +139,7 @@ message MemoryError {
   Tool tool = 1;
 
   enum Type {
-    UNKNOWN = 0;
+    NONE = 0;
     USE_AFTER_FREE = 1;
     DOUBLE_FREE = 2;
     INVALID_FREE = 3;

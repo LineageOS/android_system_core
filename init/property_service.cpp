@@ -42,6 +42,7 @@
 #include <mutex>
 #include <optional>
 #include <queue>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -52,7 +53,6 @@
 #include <android-base/parseint.h>
 #include <android-base/properties.h>
 #include <android-base/result.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <fs_mgr.h>
 #include <private/android_filesystem_config.h>
@@ -91,7 +91,7 @@ using android::base::ReadFileToString;
 using android::base::Result;
 using android::base::Split;
 using android::base::StartsWith;
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::Timer;
 using android::base::Trim;
 using android::base::unique_fd;
@@ -385,7 +385,7 @@ static std::optional<uint32_t> PropertySet(const std::string& name, const std::s
         return {PROP_ERROR_INVALID_NAME};
     }
 
-    if (auto result = IsLegalPropertyValue(name, value); !result.ok()) {
+    if (auto result = IsLegalPropertyValue(name, value); !result.has_value()) {
         *error = result.error().message();
         return {PROP_ERROR_INVALID_VALUE};
     }
@@ -441,11 +441,15 @@ static uint32_t SendControlMessage(const std::string& msg, const std::string& na
                                    SocketConnection* socket, std::string* error) {
     auto lock = std::lock_guard{accept_messages_lock};
     if (!accept_messages) {
-        // If we're already shutting down and you're asking us to stop something,
-        // just say we did (https://issuetracker.google.com/336223505).
-        if (msg == "stop") return PROP_SUCCESS;
+        if (msg == "start" || msg == "stop") {
+            // If we're already shutting down and you're asking us to start/stop something,
+            // just say we did https://issuetracker.google.com/336223505 and http://b/527901153.
+            LOG(WARNING) << "Received control message '" << msg << "' for '" << name
+                         << "' after shutdown, treating as no-op";
+            return PROP_SUCCESS;
+        }
 
-        *error = "Received control message after shutdown, ignoring";
+        *error = "Received control message after shutdown, rejecting";
         return PROP_ERROR_HANDLE_CONTROL_MESSAGE;
     }
 
@@ -505,8 +509,8 @@ uint32_t CheckPermissions(const std::string& name, const std::string& value,
 
     if (StartsWith(name, "ctl.")) {
         if (!CheckControlPropertyPerms(name, value, source_context, cr)) {
-            *error = StringPrintf("Invalid permissions to perform '%s' on '%s'", name.c_str() + 4,
-                                  value.c_str());
+            *error = StrCat("Invalid permissions to perform '", name.substr(4),
+                            "' on '", value, "'");
             return PROP_ERROR_HANDLE_CONTROL_MESSAGE;
         }
 
@@ -521,16 +525,14 @@ uint32_t CheckPermissions(const std::string& name, const std::string& value,
         // Info about contexts are available also in the selinux denials in the kernel message,
         // but they may be suppressed by the ratelimiter, in which case this log from init can be
         // helpful.
-        *error = StringPrintf(
-                "SELinux permission check failed "
-                "(source_context=%s, target_context=%s)",
-                source_context.c_str(), target_context ?: "(null)");
+        *error = StrCat("SELinux permission check failed (source_context=", source_context,
+                        ", target_context=", target_context ?: "(null)", ")");
         return PROP_ERROR_PERMISSION_DENIED;
     }
 
     if (!CheckType(type, value)) {
-        *error = StringPrintf("Property type check failed, value doesn't match expected type '%s'",
-                              (type ?: "(null)"));
+        *error = StrCat("Property type check failed, value doesn't match expected type '",
+                        type ?: "(null)", "'");
         return PROP_ERROR_INVALID_VALUE;
     }
 
@@ -553,13 +555,13 @@ std::optional<uint32_t> HandlePropertySet(const std::string& name, const std::st
     // sys.powerctl is a special property that is used to make the device reboot.  We want to log
     // any process that sets this property to be able to accurately blame the cause of a shutdown.
     if (name == "sys.powerctl") {
-        std::string cmdline_path = StringPrintf("proc/%d/cmdline", cr.pid);
+        std::string cmdline_path = StrCat("proc/", std::to_string(cr.pid), "/cmdline");
         std::string process_cmdline;
         std::string process_log_string;
         if (ReadFileToString(cmdline_path, &process_cmdline)) {
             // Since cmdline is null deliminated, .c_str() conveniently gives us just the process
             // path.
-            process_log_string = StringPrintf(" (%s)", process_cmdline.c_str());
+            process_log_string = StrCat(" (", process_cmdline.c_str(), ")");
         }
         LOG(INFO) << "Received sys.powerctl='" << value << "' from pid: " << cr.pid
                   << process_log_string;
@@ -757,13 +759,13 @@ static void LoadProperties(char* data, const char* filter, const char* filename,
             std::string raw_filename(fn);
             auto expanded_filename = ExpandProps(raw_filename);
 
-            if (!expanded_filename.ok()) {
+            if (!expanded_filename.has_value()) {
                 LOG(ERROR) << "Could not expand filename ': " << expanded_filename.error();
                 continue;
             }
 
             if (auto res = load_properties_from_file(expanded_filename->c_str(), key, properties);
-                !res.ok()) {
+                !res.has_value()) {
                 LOG(WARNING) << res.error();
             }
         } else {
@@ -794,7 +796,7 @@ static void LoadProperties(char* data, const char* filter, const char* filename,
             ucred cr = {.pid = 1, .uid = 0, .gid = 0};
 
             auto expanded_value = ExpandProps(value);
-            if (!expanded_value.ok()) {
+            if (!expanded_value.has_value()) {
                 LOG(ERROR) << "Could not expand value for property '" << key
                            << "': " << expanded_value.error();
                 continue;
@@ -825,7 +827,7 @@ static Result<void> load_properties_from_file(const char* filename, const char* 
                                               std::map<std::string, std::string>* properties) {
     Timer t;
     auto file_contents = ReadFile(filename);
-    if (!file_contents.ok()) {
+    if (!file_contents.has_value()) {
         return Error() << "Couldn't load property file '" << filename
                        << "': " << file_contents.error();
     }
@@ -842,7 +844,7 @@ static void LoadPropertiesFromSecondStageRes(std::map<std::string, std::string>*
         CHECK(errno == ENOENT) << "Cannot access " << prop << ": " << strerror(errno);
         return;
     }
-    if (auto res = load_properties_from_file(prop.c_str(), nullptr, properties); !res.ok()) {
+    if (auto res = load_properties_from_file(prop.c_str(), nullptr, properties); !res.has_value()) {
         LOG(WARNING) << res.error();
     }
 }
@@ -1154,7 +1156,7 @@ void PropertyLoadBootDefaults() {
 
     if (IsRecoveryMode()) {
         if (auto res = load_properties_from_file("/prop.default", nullptr, &properties);
-            !res.ok()) {
+            !res.has_value()) {
             LOG(ERROR) << res.error();
         }
     }
@@ -1165,7 +1167,7 @@ void PropertyLoadBootDefaults() {
     const auto load_properties_from_partition = [&properties](const std::string& partition,
                                                               int support_legacy_path_until) {
         auto path = "/" + partition + "/etc/build.prop";
-        if (load_properties_from_file(path.c_str(), nullptr, &properties).ok()) {
+        if (load_properties_from_file(path.c_str(), nullptr, &properties).has_value()) {
             return;
         }
         // To read ro.<partition>.build.version.sdk, temporarily load the legacy paths into a
@@ -1206,7 +1208,7 @@ void PropertyLoadBootDefaults() {
 
     // system should have build.prop, unlike the other partitions
     if (auto res = load_properties_from_file("/system/build.prop", nullptr, &properties);
-        !res.ok()) {
+        !res.has_value()) {
         LOG(WARNING) << res.error();
     }
 
@@ -1226,7 +1228,7 @@ void PropertyLoadBootDefaults() {
     if (access(kDebugRamdiskProp, R_OK) == 0) {
         LOG(INFO) << "Loading " << kDebugRamdiskProp;
         if (auto res = load_properties_from_file(kDebugRamdiskProp, nullptr, &properties);
-            !res.ok()) {
+            !res.has_value()) {
             LOG(WARNING) << res.error();
         }
     }
@@ -1353,6 +1355,11 @@ static void ExportKernelBootProps() {
         { "ro.boot.bootloader", "ro.bootloader", "unknown", },
         { "ro.boot.hardware",   "ro.hardware",   "unknown", },
         { "ro.boot.revision",   "ro.revision",   "0", },
+        { "ro.boot.product.model", "ro.product.model", UNSET, },
+        { "ro.boot.product.name", "ro.product.name", UNSET, },
+#ifdef OVERRIDE_FORCE_NORMAL_BOOT
+	{ "ro.boot.force_normal_boot", "ro.force_normal_boot", "0",},
+#endif
             // clang-format on
     };
     for (const auto& prop : prop_map) {
@@ -1438,7 +1445,7 @@ void PropertyInit() {
 
 static void HandleInitSocket() {
     auto message = ReadMessage(init_socket);
-    if (!message.ok()) {
+    if (!message.has_value()) {
         LOG(ERROR) << "Could not read message from init_dedicated_recv_socket: " << message.error();
         return;
     }
@@ -1476,24 +1483,25 @@ static void HandleInitSocket() {
 
 static void PropertyServiceThread(int fd, bool listen_init) {
     Epoll epoll;
-    if (auto result = epoll.Open(); !result.ok()) {
+    if (auto result = epoll.Open(); !result.has_value()) {
         LOG(FATAL) << result.error();
     }
 
     if (auto result = epoll.RegisterHandler(fd, std::bind(handle_property_set_fd, fd));
-        !result.ok()) {
+        !result.has_value()) {
         LOG(FATAL) << result.error();
     }
 
     if (listen_init) {
-        if (auto result = epoll.RegisterHandler(init_socket, HandleInitSocket); !result.ok()) {
+        if (auto result = epoll.RegisterHandler(init_socket, HandleInitSocket);
+            !result.has_value()) {
             LOG(FATAL) << result.error();
         }
     }
 
     while (true) {
         auto epoll_result = epoll.Wait(std::nullopt);
-        if (!epoll_result.ok()) {
+        if (!epoll_result.has_value()) {
             LOG(ERROR) << epoll_result.error();
         }
     }
@@ -1542,7 +1550,7 @@ void StartThread(const char* name, int mode, int gid, std::thread& t, bool liste
     if (auto result = CreateSocket(name, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK,
                                    /*passcred=*/false, /*should_listen=*/false, mode, /*uid=*/0,
                                    /*gid=*/gid, /*socketcon=*/{});
-        result.ok()) {
+        result.has_value()) {
         fd = *result;
     } else {
         LOG(FATAL) << "start_property_service socket creation failed: " << result.error();

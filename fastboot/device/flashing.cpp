@@ -94,15 +94,17 @@ int FlashRawDataChunk(PartitionHandle* handle, const char* data, size_t len) {
         // In case of non 4KB aligned writes, reopen without O_DIRECT flag
         if (this_len & 0xFFF) {
             if (handle->Reset(O_WRONLY) != true) {
+                int rv = -errno;
                 PLOG(ERROR) << "Failed to reset file descriptor";
-                return -1;
+                return rv;
             }
         }
 
         int this_ret = write(handle->fd(), aligned_buffer_unique_ptr.get(), this_len);
         if (this_ret < 0) {
+            int rv = -errno;
             PLOG(ERROR) << "Failed to flash data of len " << len;
-            return -1;
+            return rv;
         }
         data += this_ret;
         ret += this_ret;
@@ -111,11 +113,7 @@ int FlashRawDataChunk(PartitionHandle* handle, const char* data, size_t len) {
 }
 
 int FlashRawData(PartitionHandle* handle, const std::vector<char>& downloaded_data) {
-    int ret = FlashRawDataChunk(handle, downloaded_data.data(), downloaded_data.size());
-    if (ret < 0) {
-        return -errno;
-    }
-    return ret;
+    return FlashRawDataChunk(handle, downloaded_data.data(), downloaded_data.size());
 }
 
 int WriteCallback(void* priv, const void* data, size_t len) {
@@ -139,7 +137,10 @@ int FlashSparseData(PartitionHandle* handle, std::vector<char>& downloaded_data)
         LOG(ERROR) << "Unable to open sparse data for flashing";
         return -EINVAL;
     }
-    return sparse_file_callback(file, false, false, WriteCallback, reinterpret_cast<void*>(handle));
+    int result = sparse_file_callback(file, false, false, WriteCallback,
+                                      reinterpret_cast<void*>(handle));
+    sparse_file_destroy(file);
+    return result;
 }
 
 int FlashBlockDevice(PartitionHandle* handle, std::vector<char>& downloaded_data) {

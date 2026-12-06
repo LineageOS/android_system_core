@@ -118,7 +118,7 @@ Result<void> ServiceParser::ParseCritical(std::vector<std::string>&& args) {
         } else if (arg[0] == "window") {
             int minutes;
             auto window = ExpandProps(arg[1]);
-            if (!window.ok()) {
+            if (!window.has_value()) {
                 return Error() << "critical: Could not expand argument ': " << arg[1];
             }
             if (*window == "off") {
@@ -170,14 +170,14 @@ Result<void> ServiceParser::ParseGentleKill(std::vector<std::string>&& args) {
 
 Result<void> ServiceParser::ParseGroup(std::vector<std::string>&& args) {
     auto gid = DecodeUid(args[1]);
-    if (!gid.ok()) {
+    if (!gid.has_value()) {
         return Error() << "Unable to decode GID for '" << args[1] << "': " << gid.error();
     }
     service_->proc_attr_.gid = *gid;
 
     for (std::size_t n = 2; n < args.size(); n++) {
         gid = DecodeUid(args[n]);
-        if (!gid.ok()) {
+        if (!gid.has_value()) {
             return Error() << "Unable to decode GID for '" << args[n] << "': " << gid.error();
         }
         service_->proc_attr_.supp_gids.emplace_back(*gid);
@@ -238,7 +238,7 @@ Result<void> ServiceParser::ParseKeycodes(std::vector<std::string>&& args) {
     auto it = args.begin() + 1;
     if (args.size() == 2 && StartsWith(args[1], "$")) {
         auto expanded = ExpandProps(args[1]);
-        if (!expanded.ok()) {
+        if (!expanded.has_value()) {
             return expanded.error();
         }
 
@@ -276,7 +276,7 @@ Result<void> ServiceParser::ParseOneshot(std::vector<std::string>&& args) {
 Result<void> ServiceParser::ParseOnrestart(std::vector<std::string>&& args) {
     args.erase(args.begin());
     int line = service_->onrestart_.NumCommands() + 1;
-    if (auto result = service_->onrestart_.AddCommand(std::move(args), line); !result.ok()) {
+    if (auto result = service_->onrestart_.AddCommand(std::move(args), line); !result.has_value()) {
         return Error() << "cannot add Onrestart command: " << result.error();
     }
     return {};
@@ -317,10 +317,7 @@ Result<void> ServiceParser::ParseSharedKallsyms(std::vector<std::string>&& args)
 }
 
 Result<void> ServiceParser::ParseMemcgSwappiness(std::vector<std::string>&& args) {
-    LOG(WARNING) << "memcg.swappiness is unsupported with memcg v2 and will be deprecated";
-    if (!ParseInt(args[1], &service_->swappiness_, 0)) {
-        return Error() << "swappiness value must be equal or greater than 0";
-    }
+    LOG(ERROR) << "memcg.swappiness is a no-op";
     return {};
 }
 
@@ -352,7 +349,7 @@ Result<void> ServiceParser::ParseMemcgSoftLimitInBytes(std::vector<std::string>&
 
 Result<void> ServiceParser::ParseProcessRlimit(std::vector<std::string>&& args) {
     auto rlimit = ParseRlimit(args);
-    if (!rlimit.ok()) return rlimit.error();
+    if (!rlimit.has_value()) return rlimit.error();
 
     service_->proc_attr_.rlimits.emplace_back(*rlimit);
     return {};
@@ -466,7 +463,7 @@ Result<void> ServiceParser::ParseSocket(std::vector<std::string>&& args) {
 
     if (args.size() > 4) {
         auto uid = DecodeUid(args[4]);
-        if (!uid.ok()) {
+        if (!uid.has_value()) {
             return Error() << "Unable to find UID for '" << args[4] << "': " << uid.error();
         }
         socket.uid = *uid;
@@ -474,7 +471,7 @@ Result<void> ServiceParser::ParseSocket(std::vector<std::string>&& args) {
 
     if (args.size() > 5) {
         auto gid = DecodeUid(args[5]);
-        if (!gid.ok()) {
+        if (!gid.has_value()) {
             return Error() << "Unable to find GID for '" << args[5] << "': " << gid.error();
         }
         socket.gid = *gid;
@@ -512,7 +509,7 @@ Result<void> ServiceParser::ParseFile(std::vector<std::string>&& args) {
     file.type = args[2];
 
     auto file_name = ExpandProps(args[1]);
-    if (!file_name.ok()) {
+    if (!file_name.has_value()) {
         return Error() << "Could not expand file path ': " << file_name.error();
     }
     file.name = *file_name;
@@ -534,7 +531,7 @@ Result<void> ServiceParser::ParseFile(std::vector<std::string>&& args) {
 
 Result<void> ServiceParser::ParseUser(std::vector<std::string>&& args) {
     auto uid = DecodeUid(args[1]);
-    if (!uid.ok()) {
+    if (!uid.has_value()) {
         return Error() << "Unable to find UID for '" << args[1] << "': " << uid.error();
     }
     service_->proc_attr_.parsed_uid = *uid;
@@ -671,7 +668,7 @@ Result<void> ServiceParser::ParseLineSection(std::vector<std::string>&& args, in
 
     auto parser = GetParserMap().Find(args);
 
-    if (!parser.ok()) return parser.error();
+    if (!parser.has_value()) return parser.error();
 
     return std::invoke(*parser, this, std::move(args));
 }

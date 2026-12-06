@@ -94,7 +94,7 @@ using fastboot::IFastBootDriver;
 using fastboot::SUCCESS;
 using namespace std::placeholders;
 
-#define FASTBOOT_INFO_VERSION 1
+#define FASTBOOT_INFO_VERSION 2
 
 static const char* serial = nullptr;
 
@@ -359,7 +359,7 @@ static std::unique_ptr<Transport> open_device(const char* local_serial, bool wai
 
     std::unique_ptr<Transport> transport;
     while (true) {
-        if (network_serial.ok()) {
+        if (network_serial.has_value()) {
             std::string error;
             if (network_serial->protocol == Socket::Protocol::kTcp) {
                 transport = tcp::Connect(network_serial->address, network_serial->port, &error);
@@ -1084,8 +1084,30 @@ static void rewrite_vbmeta_buffer(struct fastboot_buffer* buf, bool vbmeta_in_bo
     }
 
     std::string data;
-    if (!android::base::ReadFdToString(buf->fd, &data)) {
-        die("Failed reading from vbmeta");
+    if (buf->file_type == FB_BUFFER_SPARSE) {
+        if (lseek(buf->fd.get(), 0, SEEK_SET) < 0) {
+            die("Failed to reset seek position for vbmeta unsparsing");
+        }
+        SparsePtr s(sparse_file_import(buf->fd.get(), true, false), sparse_file_destroy);
+        if (!s) {
+            die("Failed to import sparse vbmeta");
+        }
+
+        auto append_data = [](void* priv, const void* data, size_t len) -> int {
+            std::string* s = reinterpret_cast<std::string*>(priv);
+            s->append(reinterpret_cast<const char*>(data), len);
+            return 0;
+        };
+        if (sparse_file_callback(s.get(), false, false, append_data, &data) < 0) {
+            die("Failed to unsparse vbmeta");
+        }
+    } else {
+        if (lseek(buf->fd.get(), 0, SEEK_SET) < 0) {
+            die("Failed to reset seek position for vbmeta rewriting");
+        }
+        if (!android::base::ReadFdToString(buf->fd, &data)) {
+            die("Failed reading from vbmeta");
+        }
     }
 
     uint64_t vbmeta_offset = 0;
@@ -1125,6 +1147,9 @@ static void rewrite_vbmeta_buffer(struct fastboot_buffer* buf, bool vbmeta_in_bo
         die("Failed writing to modified vbmeta");
     }
     buf->fd = std::move(fd);
+    buf->sz = data.size();
+    buf->image_size = data.size();
+    buf->file_type = FB_BUFFER_FD;
     lseek(buf->fd.get(), 0, SEEK_SET);
 }
 
@@ -1208,6 +1233,7 @@ static void copy_avb_footer(const FlashingPlan* fp, const std::string& partition
 
     uint64_t footer_offset = buf->sz - AVB_FOOTER_SIZE;
     if (0 != data.compare(footer_offset, AVB_FOOTER_MAGIC_LEN, AVB_FOOTER_MAGIC)) {
+        lseek(buf->fd.get(), 0, SEEK_SET);
         return;
     }
 
@@ -1222,6 +1248,7 @@ static void copy_avb_footer(const FlashingPlan* fp, const std::string& partition
     }
     buf->fd = std::move(fd);
     buf->sz = partition_size;
+    lseek(buf->fd.get(), 0, SEEK_SET);
 }
 
 void flash_partition(const FlashingPlan* fp, const std::string& partition, SparsePtr sparse_file) {
@@ -1496,7 +1523,7 @@ static std::string repack_ramdisk(const char* pname, struct fastboot_buffer* buf
     auto repack_res = replace_vendor_ramdisk(vendor_boot, vendor_boot_size, ramdisk, buf->fd,
                                              static_cast<uint64_t>(buf->sz), dtb_buf.fd,
                                              static_cast<uint64_t>(dtb_buf.sz));
-    if (!repack_res.ok()) {
+    if (!repack_res.has_value()) {
         die("%s", repack_res.error().message().c_str());
     }
 
@@ -1560,7 +1587,7 @@ bool is_userspace_fastboot(IFastBootDriver* fb) {
 void reboot_to_userspace_fastboot(IFastBootDriver* fb) {
     fb->RebootTo("fastboot");
     if (fb->WaitForDisconnect() != fastboot::SUCCESS) {
-        die("Error waiting for USB disconnect.");
+        fprintf(stderr, "Warning: Error waiting for USB disconnect.\n");
     }
     fb->set_transport(nullptr);
 
@@ -1655,6 +1682,15 @@ std::unique_ptr<WipeTask> ParseWipeCommand(const FlashingPlan* fp,
     return std::make_unique<WipeTask>(fp, parts[0]);
 }
 
+std::unique_ptr<OemTask> ParseOemCommand(const FlashingPlan* fp,
+                                         const std::vector<std::string>& args) {
+    if (args.empty()) {
+        LOG(ERROR) << "No argumnets provided for oem command in fastboot-info.txt";
+        return nullptr;
+    }
+    return std::make_unique<OemTask>(fp, FB_CMD_OEM, args);
+}
+
 std::unique_ptr<Task> ParseFastbootInfoLine(const FlashingPlan* fp,
                                             const std::vector<std::string>& command) {
     if (command.size() == 0) {
@@ -1670,6 +1706,8 @@ std::unique_ptr<Task> ParseFastbootInfoLine(const FlashingPlan* fp,
         task = std::make_unique<UpdateSuperTask>(fp);
     } else if (command[0] == "erase" && command.size() == 2) {
         task = ParseWipeCommand(fp, std::vector<std::string>{command.begin() + 1, command.end()});
+    } else if (command[0] == "oem" && command.size() > 1) {
+        task = ParseOemCommand(fp, std::vector<std::string>{command.begin() + 1, command.end()});
     }
     if (!task) {
         LOG(ERROR) << "unknown command parsing fastboot-info.txt line: "
@@ -1946,6 +1984,10 @@ unique_fd ZipImageSource::OpenFile(const std::string& name) const {
     return UnzipToFile(zip_, name.c_str());
 }
 
+ZipImageSource::~ZipImageSource() {
+    CloseArchive(zip_);
+}
+
 static void do_update(const char* filename, FlashingPlan* fp) {
     ZipArchiveHandle zip;
     int error = OpenArchive(filename, &zip);
@@ -1955,8 +1997,6 @@ static void do_update(const char* filename, FlashingPlan* fp) {
     fp->source.reset(new ZipImageSource(zip));
     FlashAllTool tool(fp);
     tool.Flash();
-
-    CloseArchive(zip);
 }
 
 bool LocalImageSource::ReadFile(const std::string& name, std::vector<char>* out) const {
@@ -1983,17 +2023,6 @@ static std::string next_arg(std::vector<std::string>* args) {
     std::string result = args->front();
     args->erase(args->begin());
     return result;
-}
-
-static void do_oem_command(IFastBootDriver* fb, const std::string& cmd,
-                           std::vector<std::string>* args) {
-    if (args->empty()) syntax_error("empty oem command");
-
-    std::string command(cmd);
-    while (!args->empty()) {
-        command += " " + next_arg(args);
-    }
-    fb->RawCommand(command, "");
 }
 
 static unsigned fb_get_flash_block_size(IFastBootDriver* fb, std::string name) {
@@ -2083,7 +2112,7 @@ void fb_perform_format(const std::string& partition, int skip_if_not_supported,
         die("Cannot generate image for %s", partition.c_str());
     }
 
-    fd.reset(open(output.path, O_RDONLY));
+    fd.reset(open(output.path, O_RDONLY | O_BINARY));
     if (fd == -1) {
         die("Cannot open generated image: %s", strerror(errno));
     }
@@ -2116,7 +2145,7 @@ bool should_flash_in_userspace(const ImageSource* source, const std::string& par
         }
         auto metadata = android::fs_mgr::ReadFromImageFile(path);
         if (!metadata) {
-            return false;
+            die("Failed to read super_empty.img metadata.");
         }
         return should_flash_in_userspace(*metadata.get(), partition_name);
     }
@@ -2125,6 +2154,9 @@ bool should_flash_in_userspace(const ImageSource* source, const std::string& par
         return false;
     }
     auto metadata = android::fs_mgr::ReadFromImageBlob(contents.data(), contents.size());
+    if (!metadata) {
+        die("Failed to read super_empty.img metadata.");
+    }
     return should_flash_in_userspace(*metadata.get(), partition_name);
 }
 
@@ -2561,14 +2593,19 @@ int FastBootTool::Main(int argc, char* argv[]) {
             std::string filename = next_arg(&args);
             fb->Upload(filename);
         } else if (command == FB_CMD_OEM) {
-            do_oem_command(fp->fb, FB_CMD_OEM, &args);
+            if (args.empty()) syntax_error("empty oem command");
+            OemTask task(fp.get(), FB_CMD_OEM, args);
+            task.Run();
+            args.clear();
         } else if (command == "flashing") {
             if (args.empty()) {
                 syntax_error("missing 'flashing' command");
             } else if (args.size() == 1 &&
                        (args[0] == "unlock" || args[0] == "lock" || args[0] == "unlock_critical" ||
                         args[0] == "lock_critical" || args[0] == "get_unlock_ability")) {
-                do_oem_command(fp->fb, "flashing", &args);
+                OemTask task(fp.get(), "flashing", args);
+                task.Run();
+                args.clear();
             } else {
                 syntax_error("unknown 'flashing' command %s", args[0].c_str());
             }

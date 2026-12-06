@@ -20,12 +20,12 @@
 #include <fstream>
 #include <memory>
 #include <type_traits>
+#include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
 
 #include <android-base/file.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <fstab/fstab.h>
 #include <selinux/selinux.h>
@@ -38,7 +38,7 @@
 #include "util.h"
 
 using ::android::base::ReadFileToString;
-using ::android::base::StringPrintf;
+using ::android::base::StrCat;
 using ::android::base::StringReplace;
 using ::android::base::unique_fd;
 using ::android::base::WriteStringToFd;
@@ -220,7 +220,7 @@ TEST(service, make_temporary_oneshot_service_with_just_command_no_dash) {
 
 // Returns the path in the v2 cgroup hierarchy for a given process in the format /uid_%d/pid_%d.
 static std::string CgroupPath(pid_t pid) {
-    std::string cgroup_path = StringPrintf("/proc/%d/cgroup", pid);
+    std::string cgroup_path = StrCat("/proc/", std::to_string(pid), "/cgroup");
     std::ifstream is(cgroup_path, std::ios::in);
     std::string line;
     while (std::getline(is, line)) {
@@ -360,8 +360,8 @@ service $name /system/bin/yes
         auto it = std::find_if(ns_mounts.begin(), ns_mounts.end(), [&](const auto& ns_mount) {
             return ns_mount.mount_point == expected_mount.mount_point;
         });
-        EXPECT_TRUE(it != ns_mounts.end()) << StringPrintf(
-                "entering network namespace unmounted %s", expected_mount.mount_point.c_str());
+        EXPECT_TRUE(it != ns_mounts.end())
+                << "entering network namespace unmounted " << expected_mount.mount_point;
     }
 
     ServiceList::GetInstance().RemoveService(*service);

@@ -18,30 +18,13 @@ package {
 }
 
 prebuilt_etc {
-    name: "init.boringssl.zygote64_32.rc",
-    src: "init.boringssl.zygote64_32.rc",
-    sub_dir: "init/hw",
-    symlinks: [
-        "init.boringssl.zygote32.rc",
-        "init.boringssl.no_zygote.rc",
-    ],
-}
-
-prebuilt_etc {
-    name: "init.boringssl.zygote64.rc",
-    src: "init.boringssl.zygote64.rc",
-    sub_dir: "init/hw",
-}
-
-prebuilt_etc {
     name: "init.rc",
     src: "init.rc",
     sub_dir: "init/hw",
     required: [
         "platform-bootclasspath",
-        "init.boringssl.zygote64.rc",
-        "init.boringssl.zygote64_32.rc",
         "init-perfetto.rc",
+        "init.zapts.rc",
     ],
 }
 
@@ -62,7 +45,6 @@ filegroup {
     srcs: ["etc/linker.config.json"],
 }
 
-// TODO(b/185211376) Scope the native APIs that microdroid will provide to the app payload
 prebuilt_etc {
     name: "public.libraries.android.txt",
     src: "etc/public.libraries.android.txt",
@@ -190,6 +172,12 @@ prebuilt_etc {
 }
 
 prebuilt_etc {
+    name: "init.zapts.rc",
+    src: "init.zapts.rc",
+    sub_dir: "init",
+}
+
+prebuilt_etc {
     name: "asan.options",
     src: "asan.options",
 }
@@ -204,6 +192,41 @@ sh_binary {
 
 llndk_libraries_txt {
     name: "llndk.libraries.txt",
+    deps: [
+        "libEGL",
+        "libGLESv1_CM",
+        "libGLESv2",
+        "libGLESv3",
+        "libRS",
+        "libandroid_net",
+        "libapexsupport",
+        "libavf",
+        "libbinder_ndk",
+        "libc",
+        "libcamera_metadata",
+        "libcgrouprc",
+        "libclang_rt.asan",
+        "libcom.android.tethering.connectivity_native",
+        "libdl",
+        "libft2",
+        "liblog",
+        "libm",
+        "libmediandk",
+        "libnativewindow",
+        "libneuralnetworks",
+        "libnpumanager",
+        "libselinux",
+        "libsync",
+        "libvendorsupport",
+        "libvndksupport",
+        "libvulkan",
+        "libwrapfd",
+    ] + select(arch(), {
+        "arm64": [
+            "libclang_rt.hwasan",
+        ],
+        default: [],
+    }),
 }
 
 sanitizer_libraries_txt {

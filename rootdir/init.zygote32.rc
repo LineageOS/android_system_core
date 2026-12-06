@@ -21,3 +21,6 @@ service zygote /system/bin/app_process -Xzygote /system/bin --zygote --start-sys
     # The stdio implementation for arm32/x86 stores fds in a short.
     # This is part of the ABI, so 32Ki is the max for nofile for ilp32.
     rlimit nofile 32768 32768
+
+    # Set LD_PTSHARE=1 to tell the linker to use Zygote Aware Page Table Sharing (ZAPTS)
+    setenv LD_PTSHARE ${ro.zapts.ptshare:-0}

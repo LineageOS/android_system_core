@@ -37,7 +37,7 @@
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/stringify.h>
-#include <android-base/stringprintf.h>
+#include <android-base/strings.h>
 #include <android/avf_cc_flags.h>
 #include <fs_mgr.h>
 #include <modprobe/modprobe.h>
@@ -114,8 +114,17 @@ void FreeRamdisk(DIR* dir, dev_t dev) {
 }
 
 bool ForceNormalBoot(const std::string& cmdline, const std::string& bootconfig) {
-    return bootconfig.find("androidboot.force_normal_boot = \"1\"") != std::string::npos ||
-           cmdline.find("androidboot.force_normal_boot=1") != std::string::npos;
+    std::string value;
+    // Mechanics to override bootloder config for force normalboot
+    if (ShouldOverrideForceNormalBoot(cmdline, bootconfig)) {
+        // override force_normal_boot in case of Ota Recovery
+        return false;
+    }
+    if (android::fs_mgr::GetBootconfigFromString(bootconfig, "androidboot.force_normal_boot",
+                                                 &value)) {
+        return value == "1";
+    }
+    return cmdline.find("androidboot.force_normal_boot=1") != std::string::npos;
 }
 
 static void Copy(const char* src, const char* dst) {
@@ -157,7 +166,7 @@ void PrepareSwitchRoot() {
         LOG(INFO) << "Using generic ramdisk copy of snapuserd " << snapuserd_ramdisk;
         Copy(snapuserd_ramdisk, dst);
     } else if (access(snapuserd, F_OK) == 0) {
-        LOG(INFO) << "Using vendor ramdisk copy of snapuserd " << snapuserd;
+        LOG(WARNING) << "Using vendor ramdisk copy of snapuserd " << snapuserd;
         Copy(snapuserd, dst);
     }
 }
@@ -167,7 +176,7 @@ std::string GetPageSizeSuffix() {
     if (page_size <= 4096) {
         return "";
     }
-    return android::base::StringPrintf("_%zuk", page_size / 1024);
+    return android::base::StrCat("_", std::to_string(page_size / 1024), "k");
 }
 
 constexpr bool EndsWith(const std::string_view str, const std::string_view suffix) {
@@ -327,7 +336,7 @@ static void MaybeResumeFromHibernation(const std::string& bootconfig) {
 
 static std::unique_ptr<FirstStageMount> CreateFirstStageMount(const std::string& cmdline) {
     auto ret = FirstStageMount::Create(cmdline);
-    if (ret.ok()) {
+    if (ret.has_value()) {
         return std::move(*ret);
     } else {
         LOG(ERROR) << "Failed to create FirstStageMount : " << ret.error();
@@ -544,7 +553,7 @@ int FirstStageMain(int argc, char** argv) {
 
         if (!created_devices && !fsm->DoCreateDevices()) {
             LOG(FATAL) << "Failed to create devices required for first stage mount";
-        } else if (REBOOT_BOOTLOADER_ON_PANIC && !AttemptingToBootNewSlot()) {
+        } else if (REBOOT_BOOTLOADER_ON_PANIC && !IsUnverifiedOtaInProgress()) {
             InstallRebootSignalHandlers();
         }
 

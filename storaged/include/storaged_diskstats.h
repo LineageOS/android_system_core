@@ -18,8 +18,13 @@
 #define _STORAGED_DISKSTATS_H_
 
 #include <stdint.h>
+#include <math.h>
 
 #include <aidl/android/hardware/health/IHealth.h>
+
+#ifndef FRIEND_TEST
+#define FRIEND_TEST(test_case_name, test_name) friend class test_case_name##_##test_name##_Test
+#endif
 
 // number of attributes diskstats has
 #define DISK_STATS_SIZE ( 11 )

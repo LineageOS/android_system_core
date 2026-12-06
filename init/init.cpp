@@ -40,6 +40,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -48,10 +49,8 @@
 #include <android-base/logging.h>
 #include <android-base/parseint.h>
 #include <android-base/properties.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <android-base/thread_annotations.h>
-#include <com_android_apex_flags.h>
 #include <fs_avb/fs_avb.h>
 #include <fs_mgr_vendor_overlay.h>
 #include <libavb/libavb.h>
@@ -110,7 +109,7 @@ using android::base::GetIntProperty;
 using android::base::GetProperty;
 using android::base::ReadFileToString;
 using android::base::SetProperty;
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::Timer;
 using android::base::Trim;
 using android::base::unique_fd;
@@ -158,7 +157,8 @@ static void InstallInitNotifier(Epoll* epoll) {
         TEMP_FAILURE_RETRY(read(wake_main_thread_fd, &counter, sizeof(counter)));
     };
 
-    if (auto result = epoll->RegisterHandler(wake_main_thread_fd, clear_eventfd); !result.ok()) {
+    if (auto result = epoll->RegisterHandler(wake_main_thread_fd, clear_eventfd);
+        !result.has_value()) {
         LOG(FATAL) << result.error();
     }
 }
@@ -413,7 +413,7 @@ static std::optional<boot_clock::time_point> HandleProcessActions() {
 
         auto restart_time = s->time_started() + s->restart_period();
         if (boot_clock::now() > restart_time) {
-            if (auto result = s->Start(); !result.ok()) {
+            if (auto result = s->Start(); !result.has_value()) {
                 LOG(ERROR) << "Could not restart process '" << s->name() << "': " << result.error();
             }
         } else {
@@ -507,11 +507,11 @@ static Result<void> UpdateApexLinkerConfig(const std::string& apex_name) {
 }
 
 static Result<void> DoLoadApex(const std::string& apex_name) {
-    if (auto result = ParseRcScriptsFromApex(apex_name); !result.ok()) {
+    if (auto result = ParseRcScriptsFromApex(apex_name); !result.has_value()) {
         return result.error();
     }
 
-    if (auto result = UpdateApexLinkerConfig(apex_name); !result.ok()) {
+    if (auto result = UpdateApexLinkerConfig(apex_name); !result.has_value()) {
         return result.error();
     }
 
@@ -555,7 +555,7 @@ static Result<void> HandleApexControlMessage(std::string_view action, const std:
 
 static bool HandleControlMessage(std::string_view message, const std::string& name,
                                  pid_t from_pid) {
-    std::string cmdline_path = StringPrintf("proc/%d/cmdline", from_pid);
+    std::string cmdline_path = StrCat("proc/", std::to_string(from_pid), "/cmdline");
     std::string process_cmdline;
     if (ReadFileToString(cmdline_path, &process_cmdline)) {
         std::replace(process_cmdline.begin(), process_cmdline.end(), '\0', ' ');
@@ -566,7 +566,7 @@ static bool HandleControlMessage(std::string_view message, const std::string& na
 
     auto action = message;
     if (ConsumePrefix(&action, "apex_")) {
-        if (auto result = HandleApexControlMessage(action, name, message); !result.ok()) {
+        if (auto result = HandleApexControlMessage(action, name, message); !result.has_value()) {
             LOG(ERROR) << "Control message: Could not ctl." << message << " for '" << name
                        << "' from pid: " << from_pid << " (" << process_cmdline
                        << "): " << result.error();
@@ -598,7 +598,7 @@ static bool HandleControlMessage(std::string_view message, const std::string& na
     }
     const auto& function = it->second;
 
-    if (auto result = function(service); !result.ok()) {
+    if (auto result = function(service); !result.has_value()) {
         LOG(ERROR) << "Control message: Could not ctl." << message << " for '" << name
                    << "' from pid: " << from_pid << " (" << process_cmdline
                    << "): " << result.error();
@@ -746,7 +746,8 @@ static void SetKernelVersion() {
         LOG(ERROR) << "Could not parse the kernel version from uname";
         return;
     }
-    SetProperty("ro.kernel.version", android::base::StringPrintf("%u.%u", major, minor));
+    SetProperty("ro.kernel.version",
+                android::base::StrCat(std::to_string(major), ".", std::to_string(minor)));
 }
 
 static void HandleSigtermSignal(const signalfd_siginfo& siginfo) {
@@ -829,13 +830,13 @@ static void InstallSignalFdHandler(Epoll* epoll) {
     }
 
     Result<void> cs_result = RegisterSignalFd(epoll, SIGCHLD, Service::GetSigchldFd());
-    if (!cs_result.ok()) {
+    if (!cs_result.has_value()) {
         PLOG(FATAL) << cs_result.error();
     }
 
     if (!IsRebootCapable()) {
         Result<int> cs_result = CreateAndRegisterSignalFd(epoll, SIGTERM);
-        if (!cs_result.ok()) {
+        if (!cs_result.has_value()) {
             PLOG(FATAL) << cs_result.error();
         }
         sigterm_fd = cs_result.value();
@@ -858,7 +859,7 @@ void HandleKeychord(const std::vector<int>& keycodes) {
             found = true;
             LOG(INFO) << "Starting service '" << svc->name() << "' from keychord "
                       << android::base::Join(keycodes, ' ');
-            if (auto result = svc->Start(); !result.ok()) {
+            if (auto result = svc->Start(); !result.has_value()) {
                 LOG(ERROR) << "Could not start service '" << svc->name() << "' from keychord "
                            << android::base::Join(keycodes, ' ') << ": " << result.error();
             }
@@ -933,7 +934,7 @@ static void RecordStageBoottimes(const boot_clock::time_point& second_stage_star
 void SendLoadPersistentPropertiesMessage() {
     auto init_message = InitMessage{};
     init_message.set_load_persistent_properties(true);
-    if (auto result = SendMessage(property_fd, init_message); !result.ok()) {
+    if (auto result = SendMessage(property_fd, init_message); !result.has_value()) {
         LOG(ERROR) << "Failed to send load persistent properties message: " << result.error();
     }
 }
@@ -960,7 +961,7 @@ static Result<void> ConnectEarlyStageSnapuserdAction(const BuiltinArguments& arg
     if (!svc->MarkSocketPersistent("snapuserd")) {
         LOG(FATAL) << "Could not find snapuserd socket in snapuserd_proxy service entry";
     }
-    if (auto result = svc->Start(); !result.ok()) {
+    if (auto result = svc->Start(); !result.has_value()) {
         LOG(FATAL) << "Could not start snapuserd_proxy: " << result.error();
     }
     return {};
@@ -1038,11 +1039,6 @@ static void SecondStageBootMonitor(int timeout_sec) {
     int extra_sec = timeout_sec <= cur_sec ? 0 : timeout_sec - cur_sec;
     auto boot_timeout = std::chrono::seconds(extra_sec);
 
-    // since boot_completed isn't updated in the recovery boot, let's skip the monitor
-    if (IsRecoveryMode()) {
-        return;
-    }
-
     LOG(INFO) << "Started BootMonitorThread, expiring in " << timeout_sec
               << " seconds from boot-up";
 
@@ -1058,13 +1054,34 @@ static void SecondStageBootMonitor(int timeout_sec) {
     }
 }
 
-static void StartSecondStageBootMonitor(int timeout_sec) {
+// Start a boot monitor using the duration specified in the boot_timeout property,
+// retrieved from either the device property or fastboot cmdline.
+static void StartSecondStageBootMonitor() {
+    // timeout from the board setting property
+    int timeout_sec = GetIntProperty("ro.board.boot_timeout", 0);
+
+    // timeout from the fastboot cmdline takes precedence
+    timeout_sec = GetIntProperty("ro.boot.boot_timeout", timeout_sec);
+
+    if (timeout_sec <= 0)
+        return;
+
     std::thread monitor_thread(&SecondStageBootMonitor, timeout_sec);
     monitor_thread.detach();
 }
 
+static void InstallSecondStageBootDebugHook() {
+    if (!GetBoolProperty("ro.debuggable", false))
+        return;
+
+    if (GetBootMode() != BootMode::NORMAL_MODE)
+        return;
+
+    StartSecondStageBootMonitor();
+}
+
 int SecondStageMain(int argc, char** argv) {
-    if (REBOOT_BOOTLOADER_ON_PANIC && !AttemptingToBootNewSlot()) {
+    if (REBOOT_BOOTLOADER_ON_PANIC && !IsUnverifiedOtaInProgress()) {
         InstallRebootSignalHandlers();
     }
 
@@ -1100,8 +1117,8 @@ int SecondStageMain(int argc, char** argv) {
 
     // Set init and its forked children's oom_adj.
     if (auto result =
-                WriteFile("/proc/1/oom_score_adj", StringPrintf("%d", DEFAULT_OOM_SCORE_ADJUST));
-        !result.ok()) {
+                WriteFile("/proc/1/oom_score_adj", std::to_string(DEFAULT_OOM_SCORE_ADJUST));
+        !result.has_value()) {
         LOG(ERROR) << "Unable to write " << DEFAULT_OOM_SCORE_ADJUST
                    << " to /proc/1/oom_score_adj: " << result.error();
     }
@@ -1141,7 +1158,7 @@ int SecondStageMain(int argc, char** argv) {
     SelinuxRestoreContext();
 
     Epoll epoll;
-    if (auto result = epoll.Open(); !result.ok()) {
+    if (auto result = epoll.Open(); !result.has_value()) {
         PLOG(FATAL) << result.error();
     }
 
@@ -1154,16 +1171,11 @@ int SecondStageMain(int argc, char** argv) {
     InstallInitNotifier(&epoll);
     StartPropertyService(&property_fd);
 
-    // If boot_timeout property has been set in a debug build, start the boot monitor
-    if (GetBoolProperty("ro.debuggable", false)) {
-        int timeout = GetIntProperty("ro.boot.boot_timeout", 0);
-        if (timeout > 0) {
-            StartSecondStageBootMonitor(timeout);
-        }
-    }
-
     // Make the time that init stages started available for bootstat to log.
     RecordStageBoottimes(start_time);
+
+    // Install a debug hook for the second stage boot
+    InstallSecondStageBootDebugHook();
 
     // Set libavb version for Framework-only OTA match in Treble build.
     if (const char* avb_version = getenv("INIT_AVB_VERSION"); avb_version != nullptr) {
@@ -1257,6 +1269,11 @@ int SecondStageMain(int argc, char** argv) {
             },
             "KeychordInit");
 
+    // Trigger events that need to occur just before 'init'. This is a good
+    // place to wait for services started during early-init that must finish
+    // prior to 'init' starting.
+    am.QueueEventTrigger("post-early-init");
+
     // Trigger all the boot actions to get us started.
     am.QueueEventTrigger("init");
 
@@ -1330,7 +1347,7 @@ int SecondStageMain(int argc, char** argv) {
             mallopt(M_PURGE_ALL, 0);
         }
         auto epoll_result = epoll.Wait(epoll_timeout);
-        if (!epoll_result.ok()) {
+        if (!epoll_result.has_value()) {
             LOG(ERROR) << epoll_result.error();
         }
         if (!IsShuttingDown()) {

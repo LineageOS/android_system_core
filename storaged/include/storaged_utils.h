@@ -33,6 +33,13 @@ void get_inc_disk_stats(const struct disk_stats* prev, const struct disk_stats* 
 void add_disk_stats(struct disk_stats* src, struct disk_stats* dst);
 
 // UID I/O
+static inline const IoStats& safe_io_get(const std::vector<IoStats>& io_vec, size_t idx) {
+    static const IoStats empty_stats = {};
+    if (idx < io_vec.size()) {
+        return io_vec[idx];
+    }
+    return empty_stats;
+}
 map<string, io_usage> merge_io_usage(const vector<uid_record>& entries);
 void sort_running_uids_info(std::vector<UidInfo> &uids);
 

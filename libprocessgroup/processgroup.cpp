@@ -1,5 +1,5 @@
 /*
- *  Copyright 2014 Google, Inc
+ *  Copyright 2014-2026 Google, Inc
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -44,13 +44,13 @@
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/properties.h>
-#include <android-base/stringprintf.h>
+#include <android-base/strings.h>
 #include <cutils/android_filesystem_config.h>
 #include <processgroup/processgroup.h>
 #include <task_profiles.h>
 
 using android::base::GetBoolProperty;
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::WriteStringToFile;
 
 using namespace std::chrono_literals;
@@ -58,6 +58,9 @@ using namespace std::chrono_literals;
 #define PROCESSGROUP_CGROUP_PROCS_FILE "cgroup.procs"
 #define PROCESSGROUP_CGROUP_KILL_FILE "cgroup.kill"
 #define PROCESSGROUP_CGROUP_EVENTS_FILE "cgroup.events"
+#define PROCESSGROUP_CGROUP_MEMORY_EVENTS_FILE "memory.events"
+#define PROCESSGROUP_CGROUP_MEMORY_CURRENT_FILE "memory.current"
+#define PROCESSGROUP_CGROUP_MEMORY_STAT_FILE "memory.stat"
 
 bool CgroupsAvailable() {
     static bool cgroups_available = access("/proc/cgroups", F_OK) == 0;
@@ -86,8 +89,8 @@ static bool CgroupKillAvailable() {
         CgroupGetControllerPath(CGROUPV2_HIERARCHY_NAME, &cg_kill);
         // cgroup.kill is not on the root cgroup, so check a non-root cgroup that should always
         // exist
-        cg_kill = ConvertUidToPath(cg_kill.c_str(), AID_ROOT, true) + '/' +
-            PROCESSGROUP_CGROUP_KILL_FILE;
+        cg_kill = BuildCgroupUidDirPath(cg_kill, AID_ROOT, true) + '/' +
+                  PROCESSGROUP_CGROUP_KILL_FILE;
         cgroup_kill_available = access(cg_kill.c_str(), F_OK) == 0;
     });
 
@@ -134,7 +137,7 @@ bool CgroupGetAttributePath(const std::string& attr_name, std::string* path) {
     }
 
     if (path) {
-        *path = StringPrintf("%s/%s", attr->controller()->path(), attr->file_name().c_str());
+        *path = StrCat(attr->controller()->path(), "/", attr->file_name());
     }
 
     return true;
@@ -171,6 +174,73 @@ bool CgroupGetAttributePathForProcess(std::string_view attr_name, uid_t uid, pid
     }
 
     return true;
+}
+
+bool CgroupGetAttributePathForUser(std::string_view attr_name, uid_t uid, std::string& path) {
+    const TaskProfiles& tp = TaskProfiles::GetInstance();
+    const IProfileAttribute* attr = tp.GetAttribute(attr_name);
+
+    if (attr == nullptr) {
+        return false;
+    }
+
+    if (!attr->GetPathForUID(uid, &path)) {
+        LOG(ERROR) << "Failed to find cgroup for uid " << uid;
+        return false;
+    }
+
+    return true;
+}
+
+bool CgroupGetRelativeAttributePathForProcess(std::string_view attr_name, pid_t pid,
+                                              std::string& path) {
+    const TaskProfiles& tp = TaskProfiles::GetInstance();
+    const IProfileAttribute* attr = tp.GetAttribute(attr_name);
+
+    if (attr == nullptr) {
+        return false;
+    }
+
+    path = StrCat("pid_", std::to_string(pid), "/", attr->file_name());
+    return true;
+}
+
+bool CgroupGetRelativeAttributePathForUser(std::string_view attr_name, std::string& path) {
+    const TaskProfiles& tp = TaskProfiles::GetInstance();
+    const IProfileAttribute* attr = tp.GetAttribute(attr_name);
+
+    if (attr == nullptr) {
+        return false;
+    }
+
+    path = attr->file_name();
+
+    return true;
+}
+
+static int sPackageDirFD = -1;
+
+int CgroupGetAttributePathFileDescriptor(void) {
+    return sPackageDirFD;
+}
+
+void CgroupOpenAttributePathForUser(uid_t uid) {
+    // Close previous FD if it was already set (unexpected, but safe)
+    if (sPackageDirFD >= 0) close(sPackageDirFD);
+
+    std::string cgroup_path;
+    CgroupGetControllerPath(CGROUPV2_HIERARCHY_NAME, &cgroup_path);
+
+    std::string cgroup_uid_path;
+    cgroup_uid_path = BuildCgroupUidDirPath(cgroup_path.c_str(), uid, true);
+
+    int fd = open(cgroup_uid_path.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_PATH);
+    if (fd < 0) {
+        PLOG(ERROR) << "Unable to obtain fd to uid package dir " << uid;
+        return;
+    }
+
+    sPackageDirFD = fd;
 }
 
 bool UsePerAppMemcg() {
@@ -243,8 +313,24 @@ bool SetUserProfiles(uid_t uid, const std::vector<std::string>& profiles) {
                                                        false);
 }
 
-static int RemoveCgroup(const char* cgroup, uid_t uid, pid_t pid, bool v2_path) {
-    auto path = ConvertUidPidToPath(cgroup, uid, pid, v2_path);
+// LINT.IfChange(isIsolatedUid)
+static bool isIsolatedUid(uid_t uid) {
+    // Extract the base App ID by stripping away the user ID offset
+    uid_t app_id = uid % AID_USER_OFFSET;
+
+    // Check if it falls in the regular isolated sandbox range
+    if (app_id >= AID_ISOLATED_START && app_id <= AID_ISOLATED_END) {
+        return true;
+    }
+
+    return false;
+}
+// LINT.ThenChange(//frameworks/base/core/java/android/os/Process.java:isIsolatedUid)
+
+static int RemoveCgroup(std::string_view cgroup, uid_t uid, pid_t pid, bool v2_path,
+                        bool& uid_failed) {
+    uid_failed = false;
+    auto path = GetCgroupPath(cgroup, uid, pid, v2_path);
     int ret = TEMP_FAILURE_RETRY(rmdir(path.c_str()));
     if (ret) {
         PLOG(WARNING) << "Unable to remove cgroup " << path;
@@ -254,13 +340,17 @@ static int RemoveCgroup(const char* cgroup, uid_t uid, pid_t pid, bool v2_path) 
         LOG(INFO) << "Removed cgroup " << path;
     }
 
-    if (uid >= AID_ISOLATED_START && uid <= AID_ISOLATED_END) {
+    if (isIsolatedUid(uid)) {
         // Isolated UIDs are unlikely to be reused soon after removal,
         // so free up the kernel resources for the UID level cgroup.
-        path = ConvertUidToPath(cgroup, uid, v2_path);
+        path = BuildCgroupUidDirPath(cgroup, uid, v2_path);
         ret = TEMP_FAILURE_RETRY(rmdir(path.c_str()));
-        if (ret) PLOG(WARNING) << "Unable to remove cgroup " << path;
-        else LOG(INFO) << "Removed cgroup " << path;
+        if (ret) {
+            PLOG(ERROR) << "Unable to remove cgroup " << path;
+            uid_failed = true;
+        } else {
+            LOG(INFO) << "Removed cgroup " << path;
+        }
     }
 
     return ret;
@@ -273,7 +363,7 @@ static void UnfreezeProcess(std::string const& path) {
     // The value of cgroup.freeze when the process is not frozen.
     static const std::string notFrozen = "0\n";
 
-    auto freeze_file = StringPrintf("%s/cgroup.freeze", path.c_str());
+    auto freeze_file = StrCat(path, "/cgroup.freeze");
     if (!android::base::WriteStringToFile(notFrozen, freeze_file)) {
         LOG(WARNING) << "UnfreezeProcess failed to write " << freeze_file << " " << errno;
     }
@@ -293,7 +383,7 @@ static bool RemoveEmptyUidCgroups(const std::string& uid_path) {
                 continue;
             }
 
-            auto path = StringPrintf("%s/%s", uid_path.c_str(), dir->d_name);
+            auto path = StrCat(uid_path, "/", dir->d_name);
             LOG(INFO) << "Removing " << path;
             if (rmdir(path.c_str()) == -1) {
                 if (errno != EBUSY) {
@@ -345,7 +435,7 @@ void removeAllEmptyProcessGroups() {
                     continue;
                 }
 
-                auto path = StringPrintf("%s/%s", cgroup_root_path.c_str(), dir->d_name);
+                auto path = StrCat(cgroup_root_path, "/", dir->d_name);
                 if (!RemoveEmptyUidCgroups(path)) {
                     LOG(VERBOSE) << "Skip removing " << path;
                     continue;
@@ -364,7 +454,8 @@ void removeAllEmptyProcessGroups() {
  * the user root. Ownership for the newly created cgroup and all of its files must thus be
  * transferred for the user/group passed as uid/gid before system_server can properly access them.
  */
-static bool MkdirAndChown(const std::string& path, mode_t mode, uid_t uid, gid_t gid) {
+static bool MkdirAndChown(const std::string& path, mode_t mode, uid_t uid, gid_t gid,
+                          uid_t app_uid) {
     if (mkdir(path.c_str(), mode) == -1) {
         if (errno == EEXIST) {
             // Directory already exists and permissions have been set at the time it was created
@@ -375,8 +466,16 @@ static bool MkdirAndChown(const std::string& path, mode_t mode, uid_t uid, gid_t
 
     LOG(INFO) << "Created cgroup " << path;
 
-    auto dir = std::unique_ptr<DIR, decltype(&closedir)>(opendir(path.c_str()), closedir);
+    // system_server does not have the capability to transfer ownership (lchown)
+    // of files to other app UIDs. Similarly, we cannot lchown to isolated app
+    // UIDs. In these cases, we skip the chown of memory control files to the
+    // app's UID to avoid failures. The cgroup directory will remain owned by
+    // system:system, and system_server can still write to it. When the parent
+    // app eventually starts, Zygote (running as root) will verify the cgroup
+    // directory's existence and will apply the correct app UID ownership if needed.
+    bool skip_owner_chown = isIsolatedUid(app_uid) || (getuid() != 0);
 
+    auto dir = std::unique_ptr<DIR, decltype(&closedir)>(opendir(path.c_str()), closedir);
     if (dir == NULL) {
         PLOG(ERROR) << "opendir failed for " << path;
         goto err;
@@ -388,9 +487,17 @@ static bool MkdirAndChown(const std::string& path, mode_t mode, uid_t uid, gid_t
             continue;
         }
 
-        std::string file_path = path + "/" + dir_entry->d_name;
+        uid_t uid_to_set = uid;
+        if (!skip_owner_chown &&
+            (!strcmp(PROCESSGROUP_CGROUP_MEMORY_EVENTS_FILE, dir_entry->d_name) ||
+             !strcmp(PROCESSGROUP_CGROUP_MEMORY_CURRENT_FILE, dir_entry->d_name) ||
+             !strcmp(PROCESSGROUP_CGROUP_MEMORY_STAT_FILE, dir_entry->d_name))) {
+            uid_to_set = app_uid;
+        }
 
-        if (lchown(file_path.c_str(), uid, gid) < 0) {
+        std::string file_path = StrCat(path, "/", dir_entry->d_name);
+
+        if (lchown(file_path.c_str(), uid_to_set, gid) < 0) {
             PLOG(ERROR) << "lchown failed for " << file_path;
             goto err;
         }
@@ -416,7 +523,7 @@ bool sendSignalToProcessGroup(uid_t uid, pid_t initialPid, int signal) {
     if (CgroupsAvailable()) {
         std::string hierarchy_root_path, cgroup_v2_path;
         CgroupGetControllerPath(CGROUPV2_HIERARCHY_NAME, &hierarchy_root_path);
-        cgroup_v2_path = ConvertUidPidToPath(hierarchy_root_path.c_str(), uid, initialPid, true);
+        cgroup_v2_path = GetCgroupPath(hierarchy_root_path, uid, initialPid, true);
 
         if (signal == SIGKILL && CgroupKillAvailable()) {
             LOG(VERBOSE) << "Using " << PROCESSGROUP_CGROUP_KILL_FILE << " to SIGKILL "
@@ -429,7 +536,7 @@ bool sendSignalToProcessGroup(uid_t uid, pid_t initialPid, int signal) {
                 PLOG(WARNING) << "kill(" << -initialPid << ", " << signal << ") failed";
             }
 
-            const std::string killfilepath = cgroup_v2_path + '/' + PROCESSGROUP_CGROUP_KILL_FILE;
+            const auto killfilepath = StrCat(cgroup_v2_path, "/", PROCESSGROUP_CGROUP_KILL_FILE);
             if (WriteStringToFile("1", killfilepath)) {
                 return true;
             } else {
@@ -445,7 +552,7 @@ bool sendSignalToProcessGroup(uid_t uid, pid_t initialPid, int signal) {
 
         // We separate all of the pids in the cgroup into those pids that are also the leaders of
         // process groups (stored in the pgids set) and those that are not (stored in the pids set).
-        const auto procsfilepath = cgroup_v2_path + '/' + PROCESSGROUP_CGROUP_PROCS_FILE;
+        const auto procsfilepath = StrCat(cgroup_v2_path, "/", PROCESSGROUP_CGROUP_PROCS_FILE);
         std::unique_ptr<FILE, decltype(&fclose)> fp(fopen(procsfilepath.c_str(), "re"), fclose);
         if (!fp) {
             // This should only happen if the cgroup has already been removed with a successful call
@@ -587,9 +694,9 @@ int KillProcessGroup(
     CgroupGetControllerPath(CGROUPV2_HIERARCHY_NAME, &hierarchy_root_path);
 
     const std::string cgroup_v2_path =
-            ConvertUidPidToPath(hierarchy_root_path.c_str(), uid, initialPid, true);
+            GetCgroupPath(hierarchy_root_path, uid, initialPid, true);
 
-    const std::string eventsfile = cgroup_v2_path + '/' + PROCESSGROUP_CGROUP_EVENTS_FILE;
+    const std::string eventsfile = StrCat(cgroup_v2_path, "/", PROCESSGROUP_CGROUP_EVENTS_FILE);
     android::base::unique_fd events_fd(open(eventsfile.c_str(), O_RDONLY));
     if (events_fd.get() == -1) {
         PLOG(WARNING) << "Error opening " << eventsfile << " for KillProcessGroup";
@@ -611,6 +718,7 @@ int KillProcessGroup(
     // contention, and the amount of work that needs to be done in do_exit for each process
     // determines how long this will take.
     int ret;
+    bool uid_failed = false;
     do {
         populated_status populated;
         while ((populated = cgroupIsPopulated(events_fd.get())) == populated_status::populated &&
@@ -659,23 +767,33 @@ int KillProcessGroup(
             reclaim.ExecuteForProcess(uid, initialPid);
         }
 
-        ret = RemoveCgroup(hierarchy_root_path.c_str(), uid, initialPid, true);
+        uid_failed = false;
+        ret = RemoveCgroup(hierarchy_root_path, uid, initialPid, true, uid_failed);
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
         if (isMemoryCgroupSupported() && UsePerAppMemcg()) {
             // This per-application memcg v1 case should eventually be removed after migration to
             // memcg v2.
             std::string memcg_apps_path;
-            if (CgroupGetMemcgAppsPath(&memcg_apps_path) &&
-                (ret = RemoveCgroup(memcg_apps_path.c_str(), uid, initialPid, false)) < 0) {
-                const auto memcg_v1_cgroup_path =
-                        ConvertUidPidToPath(memcg_apps_path.c_str(), uid, initialPid, false);
-                PLOG(ERROR) << "Unable to remove memcg v1 cgroup " << memcg_v1_cgroup_path;
+            bool memcg_uid_failed = false;
+            if (CgroupGetMemcgAppsPath(&memcg_apps_path)) {
+                int memcg_ret = RemoveCgroup(memcg_apps_path, uid, initialPid, false,
+                                             memcg_uid_failed);
+                if (memcg_ret < 0) {
+                    const auto memcg_v1_cgroup_path =
+                            GetCgroupPath(memcg_apps_path, uid, initialPid, false);
+                    PLOG(ERROR) << "Unable to remove memcg v1 cgroup " << memcg_v1_cgroup_path;
+                    ret = memcg_ret;
+                    uid_failed |= memcg_uid_failed;
+                }
             }
         }
+#pragma clang diagnostic pop
 
         if (once) break;
         if (std::chrono::steady_clock::now() >= until) break;
-    } while (ret && errno == EBUSY);
+    } while (ret && errno == EBUSY && !uid_failed);
 
     return ret;
 }
@@ -688,9 +806,9 @@ int killProcessGroupOnce(uid_t uid, pid_t initialPid, int signal) {
     return KillProcessGroup(uid, initialPid, signal, false, true);
 }
 
-static int createProcessGroupInternal(uid_t uid, pid_t initialPid, std::string cgroup,
-                                      bool activate_controllers) {
-    auto uid_path = ConvertUidToPath(cgroup.c_str(), uid, activate_controllers);
+static int createProcessGroupInternal(uid_t uid, uid_t actual_uid, pid_t initialPid,
+                                      std::string cgroup, bool activate_controllers) {
+    auto uid_path = BuildCgroupUidDirPath(cgroup, uid, activate_controllers);
 
     struct stat cgroup_stat;
     mode_t cgroup_mode = 0750;
@@ -706,7 +824,7 @@ static int createProcessGroupInternal(uid_t uid, pid_t initialPid, std::string c
         cgroup_gid = cgroup_stat.st_gid;
     }
 
-    if (!MkdirAndChown(uid_path, cgroup_mode, cgroup_uid, cgroup_gid)) {
+    if (!MkdirAndChown(uid_path, cgroup_mode, cgroup_uid, cgroup_gid, uid)) {
         PLOG(ERROR) << "Failed to make and chown " << uid_path;
         return -errno;
     }
@@ -717,14 +835,14 @@ static int createProcessGroupInternal(uid_t uid, pid_t initialPid, std::string c
         }
     }
 
-    auto uid_pid_path = ConvertUidPidToPath(cgroup.c_str(), uid, initialPid, activate_controllers);
+    auto uid_pid_path = NewCgroupForProcess(cgroup, uid, initialPid, activate_controllers);
 
-    if (!MkdirAndChown(uid_pid_path, cgroup_mode, cgroup_uid, cgroup_gid)) {
+    if (!MkdirAndChown(uid_pid_path, cgroup_mode, cgroup_uid, cgroup_gid, actual_uid)) {
         PLOG(ERROR) << "Failed to make and chown " << uid_pid_path;
         return -errno;
     }
 
-    auto uid_pid_procs_file = uid_pid_path + '/' + PROCESSGROUP_CGROUP_PROCS_FILE;
+    auto uid_pid_procs_file = StrCat(uid_pid_path, "/", PROCESSGROUP_CGROUP_PROCS_FILE);
 
     if (!WriteStringToFile(std::to_string(initialPid), uid_pid_procs_file)) {
         ret = -errno;
@@ -734,9 +852,13 @@ static int createProcessGroupInternal(uid_t uid, pid_t initialPid, std::string c
     return ret;
 }
 
-int createProcessGroup(uid_t uid, pid_t initialPid, bool memControl) {
+int createProcessGroup(uid_t uid, uid_t actual_uid, pid_t initialPid, bool memControl) {
     if (uid < 0) {
         LOG(ERROR) << __func__ << ": invalid UID " << uid;
+        return -EINVAL;
+    }
+    if (actual_uid < 0) {
+        LOG(ERROR) << __func__ << ": invalid actual UID " << actual_uid;
         return -EINVAL;
     }
     if (initialPid <= 0) {
@@ -744,6 +866,8 @@ int createProcessGroup(uid_t uid, pid_t initialPid, bool memControl) {
         return -EINVAL;
     }
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
     if (memControl && !UsePerAppMemcg()) {
         LOG(ERROR) << "service memory controls are used without per-process memory cgroup support";
         return -EINVAL;
@@ -754,15 +878,20 @@ int createProcessGroup(uid_t uid, pid_t initialPid, bool memControl) {
         // Note by bvanassche: passing 'false' as fourth argument below implies that the v1
         // hierarchy is used. It is not clear to me whether the above conditions guarantee that the
         // v1 hierarchy is used.
-        int ret = createProcessGroupInternal(uid, initialPid, memcg_apps_path, false);
+        int ret = createProcessGroupInternal(uid, actual_uid, initialPid, memcg_apps_path, false);
         if (ret != 0) {
             return ret;
         }
     }
+#pragma clang diagnostic pop
 
     std::string cgroup;
     CgroupGetControllerPath(CGROUPV2_HIERARCHY_NAME, &cgroup);
-    return createProcessGroupInternal(uid, initialPid, cgroup, true);
+    return createProcessGroupInternal(uid, actual_uid, initialPid, cgroup, true);
+}
+
+int createProcessGroup(uid_t uid, pid_t initialPid, bool memControl) {
+    return createProcessGroup(uid, uid, initialPid, memControl);
 }
 
 int createCGroupForCloneInto(uid_t uid, pid_t zygote_pid, uint64_t start_seq) {
@@ -778,7 +907,7 @@ int createCGroupForCloneInto(uid_t uid, pid_t zygote_pid, uint64_t start_seq) {
     std::string cgroup;
     CgroupGetControllerPath(CGROUPV2_HIERARCHY_NAME, &cgroup);
 
-    auto uid_path = ConvertUidToPath(cgroup.c_str(), uid, true);
+    auto uid_path = BuildCgroupUidDirPath(cgroup, uid, true);
 
     struct stat cgroup_stat;
     mode_t cgroup_mode = 0750;
@@ -795,7 +924,7 @@ int createCGroupForCloneInto(uid_t uid, pid_t zygote_pid, uint64_t start_seq) {
         cgroup_gid = cgroup_stat.st_gid;
     }
 
-    if (!MkdirAndChown(uid_path, cgroup_mode, cgroup_uid, cgroup_gid)) {
+    if (!MkdirAndChown(uid_path, cgroup_mode, cgroup_uid, cgroup_gid, uid)) {
         int saved_errno = errno;
         PLOG(ERROR) << "Failed to make and chown " << uid_path;
         return -saved_errno;
@@ -807,9 +936,9 @@ int createCGroupForCloneInto(uid_t uid, pid_t zygote_pid, uint64_t start_seq) {
         return -saved_errno;
     }
 
-    std::string cgroup_path = JoinPathForCloneInto(uid_path.c_str(), zygote_pid, start_seq);
+    std::string cgroup_path = JoinPathForCloneInto(uid_path, zygote_pid, start_seq);
 
-    if (!MkdirAndChown(cgroup_path, cgroup_mode, cgroup_uid, cgroup_gid)) {
+    if (!MkdirAndChown(cgroup_path, cgroup_mode, cgroup_uid, cgroup_gid, uid)) {
         int saved_errno = errno;
         PLOG(ERROR) << "Failed to make and chown " << cgroup_path;
         return -saved_errno;
@@ -837,8 +966,9 @@ static bool SetProcessGroupValue(pid_t tid, const std::string& attr_name, int64_
     return true;
 }
 
-bool setProcessGroupSwappiness(uid_t, pid_t pid, int swappiness) {
-    return SetProcessGroupValue(pid, "MemSwappiness", swappiness);
+[[deprecated("Retained for ABI compatibility for GRF")]]
+bool setProcessGroupSwappiness(uid_t, pid_t, int) {
+    return false;
 }
 
 bool setProcessGroupSoftLimit(uid_t, pid_t pid, int64_t soft_limit_in_bytes) {

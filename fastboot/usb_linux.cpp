@@ -44,6 +44,7 @@
 #include <linux/usb/ch9.h>
 
 #include <android-base/file.h>
+#include <android-base/logging.h>
 #include <android-base/stringprintf.h>
 #include <chrono>
 #include <memory>
@@ -53,14 +54,17 @@
 #include "util.h"
 
 using namespace std::chrono_literals;
+using android::base::Errno;
+using android::base::ErrnoError;
+using android::base::Error;
 
 #define MAX_RETRIES 2
 
 /* Timeout in seconds for usb_wait_for_disconnect.
  * It doesn't usually take long for a device to disconnect (almost always
- * under 2 seconds) but we'll time out after 3 seconds just in case.
+ * under 2 seconds) but we'll time out after 10 seconds just in case.
  */
-#define WAIT_FOR_DISCONNECT_TIMEOUT  3
+#define WAIT_FOR_DISCONNECT_TIMEOUT 10
 
 #ifdef TRACE_USB
 #define DBG1(x...) fprintf(stderr, x)
@@ -110,11 +114,11 @@ class LinuxUsbTransport : public UsbTransport {
         : handle_(std::move(handle)), ms_timeout_(ms_timeout) {}
     ~LinuxUsbTransport() override;
 
-    ssize_t Read(void* data, size_t len) override;
-    ssize_t Write(const void* data, size_t len) override;
-    int Close() override;
-    int Reset() override;
-    int WaitForDisconnect() override;
+    Result<size_t> Read(void* data, size_t len) override;
+    Result<size_t> Write(const void* data, size_t len) override;
+    void Close() override;
+    void Reset() override;
+    Result<void> WaitForDisconnect() override;
 
   private:
     std::unique_ptr<usb_handle> handle_;
@@ -446,15 +450,14 @@ LinuxUsbTransport::~LinuxUsbTransport() {
     Close();
 }
 
-ssize_t LinuxUsbTransport::Write(const void* _data, size_t len)
-{
+Result<size_t> LinuxUsbTransport::Write(const void* _data, size_t len) {
     unsigned char *data = (unsigned char*) _data;
     unsigned count = 0;
     struct usbdevfs_urb urb[2] = {};
     bool pending[2] = {};
 
     if (handle_->ep_out == 0 || handle_->desc == -1) {
-        return -1;
+        return Error() << "endpoint or descriptor invalid";
     }
 
     auto submit_urb = [&](size_t i) {
@@ -486,66 +489,70 @@ ssize_t LinuxUsbTransport::Write(const void* _data, size_t len)
         }
     };
 
-    auto reap_urb = [&](size_t i) {
+    auto reap_urb = [&](size_t i) -> Result<void> {
         while (pending[i]) {
             struct usbdevfs_urb *urbp;
             int res = ioctl(handle_->desc, USBDEVFS_REAPURB, &urbp);
             if (res != 0) {
                 DBG("ioctl(USBDEVFS_REAPURB) failed\n");
-                return false;
+                return ErrnoError() << "ioctl(USBDEVFS_REAPURB) failed";
             }
             size_t done = (size_t)urbp->usercontext;
             if (done >= 2 || !pending[done]) {
                 DBG("unexpected urb\n");
-                return false;
+                return Error() << "unexpected urb";
             }
-            if (urbp->status != 0 || urbp->actual_length != urbp->buffer_length) {
-                DBG("urb returned error\n");
-                return false;
+            if (urbp->status != 0) {
+                DBG("urb returned error: %d\n", urbp->status);
+                return Error(Errno{-urbp->status}) << "urb returned error";
+            }
+            if (urbp->actual_length != urbp->buffer_length) {
+                DBG("urb short write\n");
+                return Error(Errno{EIO}) << "urb short write: " << urbp->actual_length << " of "
+                                         << urbp->buffer_length;
             }
             pending[done] = false;
         }
-        return true;
+        return {};
     };
 
     if (!submit_urb(0)) {
-        return -1;
+        return ErrnoError() << "submit_urb(0) failed";
     }
     while (len > 0) {
         if (!submit_urb(1)) {
-            return -1;
+            return ErrnoError() << "submit_urb(1) failed";
         }
-        if (!reap_urb(0)) {
-            return -1;
+        if (auto res = reap_urb(0); !res.ok()) {
+            return Error() << "reap_urb(0) failed: " << res.error();
         }
         if (len <= 0) {
-            if (!reap_urb(1)) {
-                return -1;
+            if (auto res = reap_urb(1); !res.ok()) {
+                return Error() << "reap_urb(1) failed: " << res.error();
             }
             return count;
         }
         if (!submit_urb(0)) {
-            return -1;
+            return ErrnoError() << "submit_urb(0) failed";
         }
-        if (!reap_urb(1)) {
-            return -1;
+        if (auto res = reap_urb(1); !res.ok()) {
+            return Error() << "reap_urb(1) failed: " << res.error();
         }
     }
-    if (!reap_urb(0)) {
-        return -1;
+    if (auto res = reap_urb(0); !res.ok()) {
+        return Error() << "reap_urb(0) failed: " << res.error();
     }
     return count;
 }
 
-ssize_t LinuxUsbTransport::Read(void* _data, size_t len)
-{
+Result<size_t> LinuxUsbTransport::Read(void* _data, size_t len) {
     unsigned char *data = (unsigned char*) _data;
     unsigned count = 0;
     struct usbdevfs_bulktransfer bulk;
     int n, retry;
 
     if (handle_->ep_in == 0 || handle_->desc == -1) {
-        return -1;
+        return Error() << "endpoint or descriptor invalid";
     }
 
     while (len > 0) {
@@ -564,7 +571,7 @@ ssize_t LinuxUsbTransport::Read(void* _data, size_t len)
 
             if (n < 0) {
                 DBG1("ERROR: n = %d, errno = %d (%s)\n",n, errno, strerror(errno));
-                if (++retry > MAX_RETRIES) return -1;
+                if (++retry > MAX_RETRIES) return ErrnoError() << "usb_read failed";
                 std::this_thread::sleep_for(100ms);
             }
         } while (n < 0);
@@ -578,11 +585,10 @@ ssize_t LinuxUsbTransport::Read(void* _data, size_t len)
         }
     }
 
-    return count;
+    return static_cast<size_t>(count);
 }
 
-int LinuxUsbTransport::Close()
-{
+void LinuxUsbTransport::Close() {
     int fd;
 
     fd = handle_->desc;
@@ -591,18 +597,13 @@ int LinuxUsbTransport::Close()
         close(fd);
         DBG("[ usb closed %d ]\n", fd);
     }
-
-    return 0;
 }
 
-int LinuxUsbTransport::Reset() {
-    int ret = 0;
+void LinuxUsbTransport::Reset() {
     // We reset the USB connection
-    if ((ret = ioctl(handle_->desc, USBDEVFS_RESET, 0))) {
-        return ret;
+    if (ioctl(handle_->desc, USBDEVFS_RESET, 0)) {
+        PLOG(ERROR) << "ioctl(USBDEVFS_RESET) failed";
     }
-
-    return 0;
 }
 
 std::unique_ptr<UsbTransport> usb_open(ifc_match_func callback, uint32_t timeout_ms) {
@@ -618,14 +619,12 @@ std::unique_ptr<UsbTransport> usb_open(ifc_match_func callback, uint32_t timeout
 
 /* Wait for the system to notice the device is gone, so that a subsequent
  * fastboot command won't try to access the device before it's rebooted.
- * Returns 0 for success, -1 for timeout.
  */
-int LinuxUsbTransport::WaitForDisconnect()
-{
-  double deadline = now() + WAIT_FOR_DISCONNECT_TIMEOUT;
-  while (now() < deadline) {
-    if (access(handle_->fname, F_OK)) return 0;
-    std::this_thread::sleep_for(50ms);
-  }
-  return -1;
+Result<void> LinuxUsbTransport::WaitForDisconnect() {
+    double deadline = now() + WAIT_FOR_DISCONNECT_TIMEOUT;
+    while (now() < deadline) {
+        if (access(handle_->fname, F_OK)) return {};
+        std::this_thread::sleep_for(50ms);
+    }
+    return Error() << "timeout";
 }

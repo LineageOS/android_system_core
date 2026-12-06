@@ -17,7 +17,6 @@
 #include "first_stage_mount_android.h"
 
 #include <android-base/strings.h>
-#include <com_android_apex_flags.h>
 #include <fs_mgr.h>
 #include <fs_mgr_overlayfs.h>
 #include <libfiemap/image_manager.h>
@@ -115,13 +114,11 @@ bool FirstStageMountAndroid::DoCreateDevices() {
 }
 
 void FirstStageMountAndroid::GetExtraBlockDevices(std::set<std::string>* devices) {
-    if constexpr (com::android::apex::flags::mount_before_data()) {
-        // Even before /data is mounted, apexd needs to access the block device backing /data. Let's
-        // initialize "userdata" so that apexd can avoid waiting for the symlink
-        // (/dev/block/by-name/userdata).
-        if (data_on_userdata_) {
-            devices->insert("userdata");
-        }
+    // Even before /data is mounted, apexd needs to access the block device backing /data. Let's
+    // initialize "userdata" so that apexd can avoid waiting for the symlink
+    // (/dev/block/by-name/userdata).
+    if (data_on_userdata_) {
+        devices->insert("userdata");
     }
 }
 
@@ -153,12 +150,21 @@ bool FirstStageMountAndroid::CreateLogicalPartitions() {
         return false;
     }
 
+    auto metadata = android::fs_mgr::ReadCurrentMetadata(super_path_);
+    if (!metadata) {
+        LOG(ERROR) << "Could not read logical partition metadata from " << super_path_;
+        return false;
+    }
+    if (!InitDmLinearBackingDevices(*metadata.get())) {
+        return false;
+    }
+
     if (!IsMicrodroid() && SnapshotManager::IsSnapshotManagerNeeded()) {
         auto init_devices = [this](const std::string& device) -> bool {
             if (android::base::StartsWith(device, "/dev/block/dm-")) {
-                return block_dev_init_.InitDmDevice(device);
+                return first_stage_dev_init_.InitDmDevice(device);
             }
-            return block_dev_init_.InitDevices({device});
+            return first_stage_dev_init_.InitDevices({device});
         };
 
         SnapshotManager::MapTempOtaMetadataPartitionIfNeeded(init_devices);
@@ -171,14 +177,6 @@ bool FirstStageMountAndroid::CreateLogicalPartitions() {
         }
     }
 
-    auto metadata = android::fs_mgr::ReadCurrentMetadata(super_path_);
-    if (!metadata) {
-        LOG(ERROR) << "Could not read logical partition metadata from " << super_path_;
-        return false;
-    }
-    if (!InitDmLinearBackingDevices(*metadata.get())) {
-        return false;
-    }
     return android::fs_mgr::CreateLogicalPartitions(*metadata.get(), super_path_);
 }
 
@@ -189,8 +187,8 @@ bool FirstStageMountAndroid::CreateSnapshotPartitions(SnapshotManager* sm) {
         return false;
     }
 
-    use_snapuserd_ = sm->IsSnapuserdRequired();
-    if (use_snapuserd_) {
+    snapshots_active_ = sm->AreSnapshotsActive();
+    if (snapshots_active_) {
         bool use_ublk = sm->UpdateUsesUblk();
         LOG(INFO) << "using snapuserd in " << (use_ublk ? "UBLK" : "dm-user") << " mode";
         LaunchFirstStageSnapuserd(use_ublk);
@@ -198,24 +196,24 @@ bool FirstStageMountAndroid::CreateSnapshotPartitions(SnapshotManager* sm) {
 
     sm->SetUeventRegenCallback([this](const std::string& device) -> bool {
         if (android::base::StartsWith(device, "/dev/block/dm-")) {
-            return block_dev_init_.InitDmDevice(device);
+            return first_stage_dev_init_.InitDmDevice(device);
         }
         if (android::base::StartsWith(device, "/dev/dm-user/")) {
-            return block_dev_init_.InitDmUser(android::base::Basename(device));
+            return first_stage_dev_init_.InitDmUser(android::base::Basename(device));
         }
         if (android::base::StartsWith(device, "/dev/block/ublkb")) {
-            return block_dev_init_.InitDmDevice(device);
+            return first_stage_dev_init_.InitDmDevice(device);
         }
         if (android::base::StartsWith(device, "/dev/ublk")) {
-            return block_dev_init_.InitUblkMiscDevices(android::base::Basename(device));
+            return first_stage_dev_init_.InitUblkMiscDevices(android::base::Basename(device));
         }
-        return block_dev_init_.InitDevices({device});
+        return first_stage_dev_init_.InitDevices({device});
     });
     if (!sm->CreateLogicalAndSnapshotPartitions(super_path_)) {
         return false;
     }
 
-    if (use_snapuserd_) {
+    if (snapshots_active_) {
         CleanupSnapuserdSocket();
     }
     return true;
@@ -278,7 +276,7 @@ void FirstStageMountAndroid::MountOverlays() {
     auto init_devices = [this](std::set<std::string> devices) -> bool {
         for (auto iter = devices.begin(); iter != devices.end();) {
             if (android::base::StartsWith(*iter, "/dev/block/dm-")) {
-                if (!block_dev_init_.InitDmDevice(*iter)) {
+                if (!first_stage_dev_init_.InitDmDevice(*iter)) {
                     return false;
                 }
                 iter = devices.erase(iter);
@@ -294,7 +292,7 @@ void FirstStageMountAndroid::MountOverlays() {
 }
 
 void FirstStageMountAndroid::SaveRamdiskPathToSnapuserd() {
-    if (use_snapuserd_) {
+    if (snapshots_active_) {
         android::init::SaveRamdiskPathToSnapuserd();
     }
 }

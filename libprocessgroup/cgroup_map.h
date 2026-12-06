@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #include <processgroup/cgroup_controller.h>
 #include <processgroup/util.h>
@@ -32,8 +33,8 @@ class CgroupControllerWrapper {
         : controller_(controller) {}
 
     uint32_t version() const;
-    const char* name() const;
-    const char* path() const;
+    std::string_view name() const;
+    std::string_view path() const;
 
     bool HasValue() const;
     bool IsUsable();

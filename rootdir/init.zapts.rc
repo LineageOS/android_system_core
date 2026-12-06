@@ -1,0 +1,3 @@
+on post-fs-data
+    # Map ZAPTS primary flags to read-only snapshot flags once before zygote starts.
+    setprop ro.zapts.ptshare ${persist.device_config.memory_management_native_boot.zapts.ptshare:-false}

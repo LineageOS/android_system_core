@@ -23,7 +23,6 @@
 #include <android-base/chrono_utils.h>
 #include <android-base/file.h>
 #include <android-base/logging.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 
 #include "tokenizer.h"
@@ -63,7 +62,7 @@ void Parser::ParseData(const std::string& filename, std::string* data) {
         bad_section_found = false;
         if (section_parser == nullptr) return;
 
-        if (auto result = section_parser->EndSection(); !result.ok()) {
+        if (auto result = section_parser->EndSection(); !result.has_value()) {
             parse_error_count_++;
             LOG(ERROR) << filename << ": " << section_start_line << ": " << result.error();
         }
@@ -94,7 +93,7 @@ void Parser::ParseData(const std::string& filename, std::string* data) {
                 if (line_callback != line_callbacks_.end()) {
                     end_section();
 
-                    if (auto result = line_callback->second(std::move(args)); !result.ok()) {
+                    if (auto result = line_callback->second(std::move(args)); !result.has_value()) {
                         parse_error_count_++;
                         LOG(ERROR) << filename << ": " << state.line << ": " << result.error();
                     }
@@ -104,7 +103,7 @@ void Parser::ParseData(const std::string& filename, std::string* data) {
                     section_start_line = state.line;
                     if (auto result =
                                 section_parser->ParseSection(std::move(args), filename, state.line);
-                        !result.ok()) {
+                        !result.has_value()) {
                         parse_error_count_++;
                         LOG(ERROR) << filename << ": " << state.line << ": " << result.error();
                         section_parser = nullptr;
@@ -112,7 +111,7 @@ void Parser::ParseData(const std::string& filename, std::string* data) {
                     }
                 } else if (section_parser) {
                     if (auto result = section_parser->ParseLineSection(std::move(args), state.line);
-                        !result.ok()) {
+                        !result.has_value()) {
                         parse_error_count_++;
                         LOG(ERROR) << filename << ": " << state.line << ": " << result.error();
                     }
@@ -145,7 +144,7 @@ Result<void> Parser::ParseConfigFile(const std::string& path) {
     LOG(INFO) << "Parsing file " << path << "...";
     android::base::Timer t;
     auto config_contents = ReadFile(path);
-    if (!config_contents.ok()) {
+    if (!config_contents.has_value()) {
         return Error() << "Unable to read config file '" << path
                        << "': " << config_contents.error();
     }
@@ -169,14 +168,14 @@ bool Parser::ParseConfigDir(const std::string& path) {
         // Ignore directories and only process regular files.
         if (current_file->d_type == DT_REG) {
             std::string current_path =
-                android::base::StringPrintf("%s/%s", path.c_str(), current_file->d_name);
+                android::base::StrCat(path, "/", current_file->d_name);
             files.emplace_back(current_path);
         }
     }
     // Sort first so we load files in a consistent order (bug 31996208)
     std::sort(files.begin(), files.end());
     for (const auto& file : files) {
-        if (auto result = ParseConfigFile(file); !result.ok()) {
+        if (auto result = ParseConfigFile(file); !result.has_value()) {
             LOG(ERROR) << "could not import file '" << file << "': " << result.error();
         }
     }
@@ -188,10 +187,10 @@ bool Parser::ParseConfig(const std::string& path) {
         return ParseConfigDir(path);
     }
     auto result = ParseConfigFile(path);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         LOG(INFO) << result.error();
     }
-    return result.ok();
+    return result.has_value();
 }
 
 }  // namespace init

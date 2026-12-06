@@ -62,12 +62,11 @@ init_common_sources = [
 ]
 init_device_sources = [
     "apex_init_util.cpp",
-    "block_dev_initializer.cpp",
+    "first_stage_device_initializer.cpp",
     "bootchart.cpp",
     "builtins.cpp",
     "coldboot.cpp",
-    "coldboot_runner_subprocess.cpp",
-    "coldboot_runner_thread_pool.cpp",
+    "coldboot_runner.cpp",
     "devices.cpp",
     "firmware_handler.cpp",
     "first_stage_console.cpp",
@@ -180,7 +179,6 @@ libinit_cc_defaults {
         },
     },
     static_libs: [
-        "libapexd_flags",
         "libinit_flags",
         "libavb",
         "libavf_cc_flags",
@@ -233,6 +231,7 @@ cc_library_headers {
 cc_defaults {
     name: "libinit_defaults",
     recovery_available: true,
+    ota_recovery_ramdisk_available: true,
     defaults: [
         "init_defaults",
         "selinux_policy_version",
@@ -255,7 +254,6 @@ cc_defaults {
     },
     static_libs: [
         "libinit_flags",
-        "libueventd_flags",
     ],
 
     target: {
@@ -336,7 +334,10 @@ cc_binary {
     name: "init_second_stage",
     defaults: ["init_second_stage_defaults"],
     static_libs: ["libinit"],
-    visibility: ["//visibility:any_system_partition"],
+    visibility: [
+        "//visibility:any_system_partition",
+        "//frameworks/native/libs/zygotebundle",
+    ],
     required: [
         "init.rc",
         "ueventd.rc",
@@ -345,6 +346,54 @@ cc_binary {
         "make_f2fs",
         "mke2fs",
         "sload_f2fs",
+    ],
+}
+
+cc_library_static {
+    name: "libinit.ota_recovery",
+    defaults: ["libinit_defaults"],
+    ota_recovery_ramdisk: true,
+    cflags: [
+        "-DRECOVERY",
+        "-DOVERRIDE_FORCE_NORMAL_BOOT",
+    ],
+    exclude_static_libs: [
+        "libxml2",
+    ],
+    exclude_generated_sources: [
+        "apex-info-list",
+    ],
+    exclude_shared_libs: [
+        "libbinder",
+        "libutils",
+    ],
+}
+
+cc_binary {
+    name: "init_second_stage.ota_recovery",
+    defaults: ["init_second_stage_defaults"],
+    stem: "init",
+    static_libs: ["libinit.ota_recovery"],
+    visibility: ["//vendor:__subpackages__"],
+    ota_recovery_ramdisk: true,
+    cflags: [
+        "-DRECOVERY",
+        "-DOVERRIDE_FORCE_NORMAL_BOOT",
+    ],
+    exclude_static_libs: [
+        "libxml2",
+    ],
+    exclude_generated_sources: [
+        "apex-info-list",
+    ],
+    exclude_shared_libs: [
+        "libbinder",
+        "libutils",
+    ],
+    srcs: [
+        "first_stage_init.cpp",
+        "first_stage_mount.cpp",
+        "first_stage_mount_android.cpp",
     ],
 }
 
@@ -428,7 +477,7 @@ init_first_stage_cc_defaults {
     stem: "init",
 
     srcs: [
-        "block_dev_initializer.cpp",
+        "first_stage_device_initializer.cpp",
         "devices.cpp",
         "first_stage_console.cpp",
         "first_stage_init.cpp",
@@ -444,7 +493,6 @@ init_first_stage_cc_defaults {
     ],
 
     static_libs: [
-        "libapexd_flags",
         "libfs_avb",
         "libavf_cc_flags",
         "libfs_mgr",
@@ -615,7 +663,6 @@ cc_test {
         "subcontext_test.cpp",
         "thread_pool_test.cpp",
         "tokenizer_test.cpp",
-        "uevent_dependency_graph.cpp",
         "uevent_dependency_graph_test.cpp",
         "ueventd_parser_test.cpp",
         "ueventd_test.cpp",
@@ -798,18 +845,6 @@ phony {
         true: [],
         default: ["init_first_stage"],
     }),
-}
-
-aconfig_declarations {
-    name: "ueventd_flags",
-    package: "com.android.ueventd.flags",
-    srcs: ["ueventd.aconfig"],
-    container: "system",
-}
-
-cc_aconfig_library {
-    name: "libueventd_flags",
-    aconfig_declarations: "ueventd_flags",
 }
 
 aconfig_declarations {

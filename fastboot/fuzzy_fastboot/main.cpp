@@ -795,7 +795,7 @@ TEST_F(Fuzz, DownloadPartialBuf) {
     RetCode ret = SendBuffer(buf);
     EXPECT_EQ(ret, SUCCESS) << "Device did not accept partial payload download";
     // Send the partial buffer, then cancel it with a reset
-    EXPECT_EQ(transport->Reset(), 0) << "USB reset failed";
+    transport->Reset();
 
     ASSERT_TRUE(UsbStillAvailible()) << USB_PORT_GONE;
     // The device better still work after all that if we unplug and replug
@@ -822,7 +822,7 @@ TEST_F(Fuzz, DownloadOverRun) {
 
     ASSERT_TRUE(UsbStillAvailible()) << USB_PORT_GONE;
     // The device better still work after all that if we unplug and replug
-    EXPECT_EQ(transport->Reset(), 0) << "USB reset failed";
+    transport->Reset();
     EXPECT_EQ(fb->GetVar("product", &resp), SUCCESS)
             << "Device did not respond with SUCCESS to getvar:product.";
 }
@@ -901,32 +901,32 @@ TEST_F(Fuzz, BadCommandTooLarge) {
     EXPECT_TRUE(ret == DEVICE_FAIL || ret == IO_ERROR)
             << "Device did not respond with failure after sending length " << s.size()
             << " string of random ASCII chars";
-    if (ret == IO_ERROR) EXPECT_EQ(transport->Reset(), 0) << "USB reset failed";
+    if (ret == IO_ERROR) transport->Reset();
     std::string s1 = RandomString(10000, rand_legal);
     ret = fb->RawCommand(s1);
     EXPECT_TRUE(ret == DEVICE_FAIL || ret == IO_ERROR)
             << "Device did not respond with failure after sending length " << s1.size()
             << " string of random ASCII chars";
-    if (ret == IO_ERROR) EXPECT_EQ(transport->Reset(), 0) << "USB reset failed";
+    if (ret == IO_ERROR) transport->Reset();
     std::string s2 = RandomString(10000, rand_illegal);
     ret = fb->RawCommand(s2);
     EXPECT_TRUE(ret == DEVICE_FAIL || ret == IO_ERROR)
             << "Device did not respond with failure after sending length " << s2.size()
             << " string of random non-ASCII chars";
-    if (ret == IO_ERROR) EXPECT_EQ(transport->Reset(), 0) << "USB reset failed";
+    if (ret == IO_ERROR) transport->Reset();
     std::string s3 = RandomString(10000, rand_char);
     ret = fb->RawCommand(s3);
     EXPECT_TRUE(ret == DEVICE_FAIL || ret == IO_ERROR)
             << "Device did not respond with failure after sending length " << s3.size()
             << " string of random chars";
-    if (ret == IO_ERROR) EXPECT_EQ(transport->Reset(), 0) << "USB reset failed";
+    if (ret == IO_ERROR) transport->Reset();
 
     std::string s4 = RandomString(10 * 1024 * 1024, rand_legal);
     ret = fb->RawCommand(s);
     EXPECT_TRUE(ret == DEVICE_FAIL || ret == IO_ERROR)
             << "Device did not respond with failure after sending length " << s4.size()
             << " string of random ASCII chars ";
-    if (ret == IO_ERROR) EXPECT_EQ(transport->Reset(), 0) << "USB reset failed";
+    if (ret == IO_ERROR) transport->Reset();
 
     ASSERT_TRUE(UsbStillAvailible()) << USB_PORT_GONE;
     std::string resp;
@@ -940,7 +940,7 @@ TEST_F(Fuzz, CommandTooLarge) {
         ret = fb->RawCommand(s + rs);
         EXPECT_TRUE(ret == DEVICE_FAIL || ret == IO_ERROR)
                 << "Device did not respond with failure " << ret << "after '" << s + rs << "'";
-        if (ret == IO_ERROR) EXPECT_EQ(transport->Reset(), 0) << "USB reset failed";
+        if (ret == IO_ERROR) transport->Reset();
         ASSERT_TRUE(UsbStillAvailible()) << USB_PORT_GONE;
         std::string resp;
         EXPECT_EQ(fb->GetVar("product", &resp), SUCCESS)
@@ -1081,7 +1081,7 @@ TEST_F(Fuzz, USBResetSpam) {
     std::chrono::duration<double> elapsed;
     int i = 0;
     do {
-        ASSERT_EQ(transport->Reset(), 0) << "USB Reset failed after " << i << " resets in a row";
+        transport->Reset();
         elapsed = std::chrono::high_resolution_clock::now() - start;
     } while (i++, elapsed.count() < 5);
     std::string resp;
@@ -1095,7 +1095,7 @@ TEST_F(Fuzz, USBResetCommandSpam) {
     do {
         std::string resp;
         std::vector<std::string> all;
-        ASSERT_EQ(transport->Reset(), 0) << "USB Reset failed";
+        transport->Reset();
         EXPECT_EQ(fb->GetVarAll(&all), SUCCESS) << "getvar:all failed after USB reset";
         EXPECT_EQ(fb->GetVar("product", &resp), SUCCESS) << "getvar:product failed";
         elapsed = std::chrono::high_resolution_clock::now() - start;
@@ -1106,7 +1106,7 @@ TEST_F(Fuzz, USBResetAfterDownload) {
     std::vector<char> buf;
     buf.resize(1000000);
     EXPECT_EQ(DownloadCommand(buf.size()), SUCCESS) << "Download command failed";
-    EXPECT_EQ(transport->Reset(), 0) << "USB Reset failed";
+    transport->Reset();
     std::vector<std::string> all;
     EXPECT_EQ(fb->GetVarAll(&all), SUCCESS) << "getvar:all failed after USB reset.";
 }

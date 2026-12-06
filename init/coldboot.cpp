@@ -14,19 +14,20 @@
  * limitations under the License.
  */
 
+#define LOG_TAG "ueventd"
+
 #include "coldboot.h"
 #include "coldboot_runner.h"
-#include "com_android_ueventd_flags.h"
 #include "util.h"
 
 #include <android-base/chrono_utils.h>
 #include <android-base/logging.h>
 #include <android-base/properties.h>
+#include <cutils/klog.h>
 #include <selinux/android.h>
 #include <selinux/selinux.h>
 #include <sys/stat.h>
-
-namespace flags = com::android::ueventd::flags;
+#include <algorithm>
 
 namespace android {
 namespace init {
@@ -38,22 +39,44 @@ void RestoreconRecurse(const std::string& dir) {
     // Mark a dir restorecon operation for 50ms,
     // Maybe you can add this dir to the ueventd.rc script to parallel processing
     if (t.duration() > 50ms) {
-        LOG(INFO) << "took " << t.duration().count() << "ms restorecon '" << dir.c_str() << "'";
+        KLOG_INFO(LOG_TAG, "took %lldms restorecon '%s'\n",
+                  static_cast<long long>(t.duration().count()), dir.c_str());
     }
 }
 
 void ColdBoot::RegenerateUevents() {
-    uevent_listener_.RegenerateUevents([this](const Uevent& uevent) {
-        uevent_queue_.emplace_back(uevent);
-        return ListenerAction::kContinue;
-    });
+    if (priority_subsystems_.empty()) {
+        uevent_listener_.RegenerateUevents([this](const Uevent& uevent) {
+            uevent_queue_.emplace_back(uevent);
+            return ListenerAction::kContinue;
+        });
+        return;
+    }
+
+    std::vector<Uevent> priority_uevents;
+    std::vector<Uevent> normal_uevents;
+
+    uevent_listener_.RegenerateUevents(
+            [this, &priority_uevents, &normal_uevents](const Uevent& uevent) {
+                if (priority_subsystems_.count(uevent.subsystem) > 0) {
+                    priority_uevents.emplace_back(uevent);
+                } else {
+                    normal_uevents.emplace_back(uevent);
+                }
+                return ListenerAction::kContinue;
+            });
+
+    uevent_queue_ = std::move(priority_uevents);
+    uevent_queue_.reserve(uevent_queue_.size() + normal_uevents.size());
+    uevent_queue_.insert(uevent_queue_.end(), std::make_move_iterator(normal_uevents.begin()),
+                         std::make_move_iterator(normal_uevents.end()));
 }
 
 void ColdBoot::GenerateRestoreCon(const std::string& directory) {
     std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(directory.c_str()), &closedir);
 
     if (!dir) {
-        PLOG(WARNING) << "opendir " << directory.c_str();
+        KLOG_WARNING(LOG_TAG, "opendir %s: %s\n", directory.c_str(), strerror(errno));
         return;
     }
 
@@ -85,7 +108,7 @@ void ColdBoot::Run() {
             parallel_restorecon_queue_.emplace_back("/sys");
             // takes long time for /sys/devices, parallelize it
             parallel_restorecon_queue_.emplace_back("/sys/devices");
-            LOG(INFO) << "Parallel processing directory is not set, set the default";
+            KLOG_INFO(LOG_TAG, "Parallel processing directory is not set, set the default\n");
         }
         for (const auto& dir : parallel_restorecon_queue_) {
             selinux_android_restorecon(dir.c_str(), 0);
@@ -93,37 +116,26 @@ void ColdBoot::Run() {
         }
     }
 
-    std::unique_ptr<ColdbootRunner> runner;
-
     unsigned int parallelism = std::thread::hardware_concurrency() ?: 4;
-    if constexpr (flags::enable_threadpool_coldboot()) {
-        runner = std::make_unique<ColdbootRunnerThreadPool>(
-                parallelism, uevent_queue_, uevent_handlers_, enable_parallel_restorecon_,
-                restorecon_queue_);
-    } else {
-        runner = std::make_unique<ColdbootRunnerSubprocess>(
-                parallelism, uevent_queue_, uevent_handlers_, enable_parallel_restorecon_,
-                restorecon_queue_);
-    }
+    ColdbootRunner runner(parallelism, uevent_queue_, uevent_handlers_, enable_parallel_restorecon_,
+                          restorecon_queue_);
 
-    runner->StartInBackground();
+    runner.StartInBackground();
 
     if (!enable_parallel_restorecon_) {
         selinux_android_restorecon("/sys", SELINUX_ANDROID_RESTORECON_RECURSE);
     }
 
-    runner->Wait();
+    runner.Wait();
 
     android::base::SetProperty(kColdBootDoneProp, "true");
 
     // When we handle the uevents in the thread pool, the unused memory is not immediately unmapped
-    // and brought back to the kernel, even after joining the threads, as opposed to handling
-    // uevents in subprocesses where the memory is cleaned up upon process termination. Therefore,
-    // we explicitly purge all the unused memory here when the coldboot is done in the thread pool.
-    if constexpr (flags::enable_threadpool_coldboot()) {
-        mallopt(M_PURGE_ALL, 0);
-    }
-    LOG(INFO) << "Coldboot took " << cold_boot_timer.duration().count() / 1000.0f << " seconds";
+    // and brought back to the kernel, even after joining the threads. Therefore, we explicitly
+    // purge all the unused memory here when the coldboot is done.
+    mallopt(M_PURGE_ALL, 0);
+    KLOG_INFO(LOG_TAG, "Coldboot took %.3f seconds\n",
+              cold_boot_timer.duration().count() / 1000.0f);
 }
 
 }  // namespace init

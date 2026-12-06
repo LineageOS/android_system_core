@@ -41,6 +41,7 @@
 #include "modalias_handler.h"
 #include "selabel.h"
 #include "selinux.h"
+#include "thread_pool.h"
 #include "uevent_dependency_graph.h"
 #include "uevent_handler.h"
 #include "uevent_listener.h"
@@ -146,34 +147,57 @@ void main_loop(const UeventListener& uevent_listener,
     });
 }
 
+int GetTaskPriority(const Uevent& uevent) {
+    if (!uevent.modalias.empty()) {
+        return kPriorityModalias;
+    }
+    if (uevent.subsystem == "firmware" && uevent.action == "add") {
+        return kPriorityFirmware;
+    }
+    return kPriorityDevice;
+}
+
+void HandleUeventTask(Uevent uevent,
+                      const std::vector<std::shared_ptr<UeventHandler>>& uevent_handlers,
+                      UeventDependencyGraph& graph) {
+    android::base::Timer t;
+    for (const auto& handler : uevent_handlers) {
+        handler->HandleUevent(uevent);
+    }
+    if (kLogUeventDuration) {
+        LOG(INFO) << uevent << " took " << t.duration().count() << "ms";
+    }
+    graph.MarkEventCompleted(uevent.seqnum);
+}
+
 void parallel_main_loop(const UeventListener& uevent_listener,
                         const std::vector<std::shared_ptr<UeventHandler>>& uevent_handlers,
                         size_t num_threads) {
     LOG(INFO) << "parallel main loop is enabled with " << num_threads << " threads";
 
-    std::vector<std::thread> threads;
+    ThreadPool thread_pool(num_threads);
     UeventDependencyGraph graph;
 
-    for (unsigned int i = 0; i < num_threads; i++) {
-        threads.emplace_back([&graph, &uevent_handlers] {
-            while (true) {
-                auto uevent = graph.WaitDependencyFreeEvent();
-                android::base::Timer t;
-                for (auto& uevent_handler : uevent_handlers) {
-                    uevent_handler->HandleUevent(uevent);
-                }
-                if (kLogUeventDuration) {
-                    LOG(INFO) << uevent << " took " << t.duration().count() << "ms";
-                }
-                graph.MarkEventCompleted(uevent.seqnum);
-            }
-        });
-    }
+    std::function<void()> pop_and_enqueue_ready_events;
+    pop_and_enqueue_ready_events = [&]() {
+        while (auto uevent_opt = graph.PopDependencyFreeEvent()) {
+            Uevent uevent = std::move(*uevent_opt);
+            int task_priority = GetTaskPriority(uevent);
 
-    uevent_listener.Poll([&graph](const Uevent& uevent) {
+            thread_pool.Enqueue(task_priority, [&, uevent = std::move(uevent)]() mutable {
+                HandleUeventTask(std::move(uevent), uevent_handlers, graph);
+                pop_and_enqueue_ready_events();
+            });
+        }
+    };
+
+    uevent_listener.Poll([&](const Uevent& uevent) {
         graph.Add(uevent);
+        pop_and_enqueue_ready_events();
         return ListenerAction::kContinue;
     });
+
+    thread_pool.Wait();
 }
 
 int ueventd_main(int argc, char** argv) {
@@ -226,7 +250,8 @@ int ueventd_main(int argc, char** argv) {
     if (!android::base::GetBoolProperty(kColdBootDoneProp, false)) {
         ColdBoot cold_boot(uevent_listener, uevent_handlers,
                            ueventd_configuration.enable_parallel_restorecon,
-                           ueventd_configuration.parallel_restorecon_dirs);
+                           ueventd_configuration.parallel_restorecon_dirs,
+                           std::move(ueventd_configuration.priority_subsystems));
         cold_boot.Run();
     }
 

@@ -45,10 +45,12 @@
 bool cmp_uid_info(const UidInfo& l, const UidInfo& r) {
     // Compare background I/O first.
     for (int i = UID_STATS - 1; i >= 0; i--) {
-        uint64_t l_bytes = l.io[i].read_bytes + l.io[i].write_bytes;
-        uint64_t r_bytes = r.io[i].read_bytes + r.io[i].write_bytes;
-        uint64_t l_chars = l.io[i].rchar + l.io[i].wchar;
-        uint64_t r_chars = r.io[i].rchar + r.io[i].wchar;
+        const IoStats& l_io = safe_io_get(l.io, i);
+        const IoStats& r_io = safe_io_get(r.io, i);
+        uint64_t l_bytes = l_io.readBytes + l_io.writeBytes;
+        uint64_t r_bytes = r_io.readBytes + r_io.writeBytes;
+        uint64_t l_chars = l_io.rchar + l_io.wchar;
+        uint64_t r_chars = r_io.rchar + r_io.wchar;
 
         if (l_bytes != r_bytes) {
             return l_bytes > r_bytes;
@@ -61,7 +63,7 @@ bool cmp_uid_info(const UidInfo& l, const UidInfo& r) {
     return l.name < r.name;
 }
 
-void sort_running_uids_info(std::vector<UidInfo> &uids) {
+void sort_running_uids_info(std::vector<UidInfo>& uids) {
     std::sort(uids.begin(), uids.end(), cmp_uid_info);
 }
 
@@ -71,21 +73,22 @@ void log_console_running_uids_info(const std::vector<UidInfo>& uids, bool flag_d
            "bg_rchar bg_wchar bg_rbytes bg_wbytes fg_fsync bg_fsync\n");
 
     for (const auto& uid : uids) {
-        printf("%s %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64
-                " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
-            uid.name.c_str(),
-            uid.io[0].rchar, uid.io[0].wchar, uid.io[0].read_bytes, uid.io[0].write_bytes,
-            uid.io[1].rchar, uid.io[1].wchar, uid.io[1].read_bytes, uid.io[1].write_bytes,
-            uid.io[0].fsync, uid.io[1].fsync);
+        const IoStats& fg_io = safe_io_get(uid.io, 0);
+        const IoStats& bg_io = safe_io_get(uid.io, 1);
+        printf("%s %" PRId64 " %" PRId64 " %" PRId64 " %" PRId64 " %" PRId64 " %" PRId64 " %" PRId64
+               " %" PRId64 " %" PRId64 " %" PRId64 "\n",
+               uid.name.c_str(), fg_io.rchar, fg_io.wchar, fg_io.readBytes, fg_io.writeBytes,
+               bg_io.rchar, bg_io.wchar, bg_io.readBytes, bg_io.writeBytes, fg_io.fsync,
+               bg_io.fsync);
         if (flag_dump_task) {
-            for (const auto& task_it : uid.tasks) {
-                const task_info& task = task_it.second;
-                printf("-> %s %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64
-                        " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
-                    task.comm.c_str(),
-                    task.io[0].rchar, task.io[0].wchar, task.io[0].read_bytes, task.io[0].write_bytes,
-                    task.io[1].rchar, task.io[1].wchar, task.io[1].read_bytes, task.io[1].write_bytes,
-                    task.io[0].fsync, task.io[1].fsync);
+            for (const auto& task : uid.tasks) {
+                const IoStats& t_fg_io = safe_io_get(task.io, 0);
+                const IoStats& t_bg_io = safe_io_get(task.io, 1);
+                printf("-> %s %" PRId64 " %" PRId64 " %" PRId64 " %" PRId64 " %" PRId64 " %" PRId64
+                       " %" PRId64 " %" PRId64 " %" PRId64 " %" PRId64 "\n",
+                       task.comm.c_str(), t_fg_io.rchar, t_fg_io.wchar, t_fg_io.readBytes,
+                       t_fg_io.writeBytes, t_bg_io.rchar, t_bg_io.wchar, t_bg_io.readBytes,
+                       t_bg_io.writeBytes, t_fg_io.fsync, t_bg_io.fsync);
             }
         }
     }
@@ -94,9 +97,7 @@ void log_console_running_uids_info(const std::vector<UidInfo>& uids, bool flag_d
 
 void log_console_perf_history(const vector<int>& perf_history) {
     if (perf_history.size() < 3 ||
-        perf_history.size() != perf_history[0] +
-                               perf_history[1] +
-                               perf_history[2] + (size_t)3) {
+        perf_history.size() != perf_history[0] + perf_history[1] + perf_history[2] + (size_t)3) {
         return;
     }
 

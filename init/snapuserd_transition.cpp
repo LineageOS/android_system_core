@@ -30,7 +30,6 @@
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/parseint.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <android-base/unique_fd.h>
 #include <cutils/sockets.h>
@@ -43,7 +42,7 @@
 #include <selinux/android.h>
 #include <snapuserd/snapuserd_client.h>
 
-#include "block_dev_initializer.h"
+#include "first_stage_device_initializer.h"
 #include "lmkd_service.h"
 #include "service_utils.h"
 #include "util.h"
@@ -75,7 +74,7 @@ void LaunchFirstStageSnapuserd(bool use_ublk) {
     // first_stage_mount there is no sepolicy loaded. Once sepolicy is loaded,
     // we bypass the socket entirely.
     auto socket = socket_desc.Create(kSnapuserdSocketLabel);
-    if (!socket.ok()) {
+    if (!socket.has_value()) {
         LOG(FATAL) << "Could not create snapuserd socket: " << socket.error();
     }
 
@@ -205,18 +204,18 @@ SnapuserdSelinuxHelper::SnapuserdSelinuxHelper(std::unique_ptr<SnapshotManager>&
     // ublk block devices.
     sm_->SetUeventRegenCallback([this](const std::string& device) -> bool {
         if (android::base::StartsWith(device, "/dev/dm-user/")) {
-            return block_dev_init_.InitDmUser(android::base::Basename(device));
+            return first_stage_dev_init_.InitDmUser(android::base::Basename(device));
         }
         if (android::base::StartsWith(device, "/dev/block/dm-")) {
-            return block_dev_init_.InitDmDevice(device);
+            return first_stage_dev_init_.InitDmDevice(device);
         }
         if (android::base::StartsWith(device, "/dev/block/ublkb")) {
-            return block_dev_init_.InitDmDevice(device);
+            return first_stage_dev_init_.InitDmDevice(device);
         }
         if (android::base::StartsWith(device, "/dev/ublk")) {
-            return block_dev_init_.InitUblkMiscDevices(android::base::Basename(device));
+            return first_stage_dev_init_.InitUblkMiscDevices(android::base::Basename(device));
         }
-        return block_dev_init_.InitDevices({device});
+        return first_stage_dev_init_.InitDevices({device});
     });
 }
 
@@ -273,6 +272,17 @@ void SnapuserdSelinuxHelper::StartTransition() {
 
 void SnapuserdSelinuxHelper::FinishTransition() {
     RelabelLink("/dev/block/by-name/super");
+    // Relabel all additional block devices from LP metadata
+    if (auto metadata = android::fs_mgr::ReadCurrentMetadata("super")) {
+        for (const auto& name : android::fs_mgr::GetBlockDevicePartitionNames(*metadata)) {
+            if (name != "super") {
+                RelabelLink("/dev/block/by-name/" + name);
+            }
+        }
+    } else {
+        LOG(FATAL) << "Failed to read super partition metadata";
+    }
+
     RelabelDeviceMapper();
 
     selinux_android_restorecon("/dev/null", 0);
@@ -394,10 +404,10 @@ void SnapuserdSelinuxHelper::ProcessSnapuserdUeventRequests(int request_fd) {
                       << "\" on fd: " << request_fd;
             auto timeout_ms = 500ms;
             if (android::base::StartsWith(message, "/dev/ublkc")) {
-                block_dev_init_.InitUblkMiscDevices(android::base::Basename(message));
+                first_stage_dev_init_.InitUblkMiscDevices(android::base::Basename(message));
                 android::fs_mgr::WaitForFile(message, timeout_ms);
             } else if (android::base::StartsWith(message, "/dev/block/ublk")) {
-                block_dev_init_.InitDmDevice(message);
+                first_stage_dev_init_.InitDmDevice(message);
                 android::fs_mgr::WaitForFile(message, timeout_ms);
             } else {
                 LOG(WARNING) << "Received unknown UBLK device request: \"" << message
@@ -460,7 +470,8 @@ void SnapuserdSelinuxHelper::RelaunchFirstStageSnapuserd() {
         // Since daemon is not started as a service, we have
         // to explicitly set the OOM score to default which is unkillable
         std::string oom_str = std::to_string(DEFAULT_OOM_SCORE_ADJUST);
-        std::string oom_file = android::base::StringPrintf("/proc/%d/oom_score_adj", pid);
+        std::string oom_file =
+                android::base::StrCat("/proc/", std::to_string(pid), "/oom_score_adj");
         if (!android::base::WriteStringToFile(oom_str, oom_file)) {
             PLOG(ERROR) << "couldn't write oom_score_adj to snapuserd daemon with pid: " << pid;
         }
@@ -473,7 +484,7 @@ void SnapuserdSelinuxHelper::RelaunchFirstStageSnapuserd() {
             // To handle this, a socket pair is used:
             // - snapuserd (child) writes requested device paths to its end of the socket.
             // - init (parent) reads these paths from its end (sockets[0]).
-            // - init then uses BlockDevInitializer to create/initialize these device nodes
+            // - init then uses FirstStageDeviceInitializer to create/initialize these device nodes
             //   and waits for them to appear.
             // This communication continues until snapuserd sends a "DONE" message,
             // indicating all its required UBLK devices have been requested.
@@ -507,7 +518,7 @@ void SnapuserdSelinuxHelper::RelaunchFirstStageSnapuserd() {
     }
     if (using_ublk_) {
         close(sockets[0]);
-        std::string fd_arg = android::base::StringPrintf("--fd_num=%d", sockets[1]);
+        std::string fd_arg = android::base::StrCat("--fd_num=", std::to_string(sockets[1]));
         argv_.push_back(fd_arg);
     }
     std::vector<char*> argv;

@@ -27,19 +27,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use libc::{c_uint, dev_t, major, makedev, minor};
 use log::{debug, error, info, warn};
 use regex::Regex;
 use serde::Deserialize;
 use serde::Serialize;
 use walkdir::{DirEntry, WalkDir};
 
-use crate::format::{coalesce_records, FsInfo};
-use crate::tracer::{page_size, TracerConfigs};
-use crate::{
-    format::{DeviceNumber, InodeNumber},
-    tracer::TraceSubsystem,
-    Error, FileId, Record, RecordsFile,
-};
+use crate::format::{FsInfo, coalesce_records};
+use crate::tracer::{TracerConfigs, page_size};
+use crate::{Error, FileId, Record, RecordsFile, format::InodeNumber, tracer::TraceSubsystem};
 
 #[cfg(target_os = "android")]
 use crate::EXCLUDE_PATHS;
@@ -71,38 +68,13 @@ static EXCLUDED_FILESYSTEM_TYPES: &[&str] = &[
     "f2fs",       // Skip /data mounts
 ];
 
-#[cfg(target_os = "linux")]
-type MajorMinorType = u32;
-#[cfg(target_os = "android")]
-type MajorMinorType = i32;
-
-// TODO(b/302056482): Once we uprev nix crate, we can use the function exported by the crate.
-fn major(dev: DeviceNumber) -> MajorMinorType {
-    (((dev >> 32) & 0xffff_f000) | ((dev >> 8) & 0x0000_0fff)) as MajorMinorType
-}
-
-// TODO(b/302056482): Once we uprev nix crate, we can use the function exported by the crate.
-fn minor(dev: DeviceNumber) -> MajorMinorType {
-    (((dev >> 12) & 0xffff_ff00) | ((dev) & 0x0000_00ff)) as MajorMinorType
-}
-
-// TODO(b/302056482): Once we uprev nix crate, we can use the function exported by the crate.
-fn makedev(major: MajorMinorType, minor: MajorMinorType) -> DeviceNumber {
-    let major = major as DeviceNumber;
-    let minor = minor as DeviceNumber;
-    ((major & 0xffff_f000) << 32)
-        | ((major & 0x0000_0fff) << 8)
-        | ((minor & 0xffff_ff00) << 12)
-        | (minor & 0x0000_00ff)
-}
-
-fn build_device_number(major: &str, minor: &str) -> Result<DeviceNumber, Error> {
+fn build_device_number(major: &str, minor: &str) -> Result<dev_t, Error> {
     Ok(makedev(
-        major.parse::<MajorMinorType>().map_err(|e| Error::Custom {
+        major.parse::<c_uint>().map_err(|e| Error::Custom {
             error: format!("Failed to parse major number from {major} with {e}"),
         })?,
-        minor.parse::<MajorMinorType>().map_err(|e| Error::Custom {
-            error: format!("Failed to parse major number from {major} with {e}"),
+        minor.parse::<c_uint>().map_err(|e| Error::Custom {
+            error: format!("Failed to parse minor number from {minor} with {e}"),
         })?,
     ))
 }
@@ -164,8 +136,8 @@ fn is_highly_privileged_path(path: &Path) -> bool {
 }
 
 enum DeviceState {
-    Include((DeviceNumber, PathBuf)),
-    Exclude(DeviceNumber),
+    Include((dev_t, PathBuf)),
+    Exclude(dev_t),
 }
 
 /// Utility struct that helps to include and exclude devices and mount points that need and don't
@@ -173,10 +145,10 @@ enum DeviceState {
 #[derive(Debug, Deserialize, Serialize)]
 struct MountInfo {
     // Map of device number to mount points
-    included_devices: HashMap<DeviceNumber, PathBuf>,
+    included_devices: HashMap<dev_t, PathBuf>,
 
     // Devices that we don't want to prefetch - like devices backing tempfs and sysfs
-    excluded_devices: HashSet<DeviceNumber>,
+    excluded_devices: HashSet<dev_t>,
 }
 
 impl MountInfo {
@@ -198,7 +170,7 @@ impl MountInfo {
         include_mount_prefix: &[String],
     ) -> Result<Self, Error> {
         let regex = Self::get_regex()?;
-        let mut included_devices: HashMap<DeviceNumber, PathBuf> = HashMap::new();
+        let mut included_devices: HashMap<dev_t, PathBuf> = HashMap::new();
         let mut excluded_devices = HashSet::new();
         let excluded_filesystem_types: HashSet<String> =
             EXCLUDED_FILESYSTEM_TYPES.iter().map(|s| String::from(*s)).collect();
@@ -289,18 +261,18 @@ impl MountInfo {
         })
     }
 
-    fn is_excluded(&self, device: &DeviceNumber) -> bool {
+    fn is_excluded(&self, device: &dev_t) -> bool {
         self.excluded_devices.contains(device)
     }
 
-    fn get_included(&self) -> Iter<DeviceNumber, PathBuf> {
+    fn get_included(&self) -> Iter<'_, dev_t, PathBuf> {
         self.included_devices.iter()
     }
 }
 
 #[derive(Default, PartialEq, Debug, Eq, Hash)]
 struct TraceLineInfo {
-    device: DeviceNumber,
+    device: dev_t,
     inode: InodeNumber,
     offset: u64,
     timestamp: u64,
@@ -342,8 +314,8 @@ impl TraceLineInfo {
 
     #[cfg(test)]
     pub fn from_fields(
-        major: MajorMinorType,
-        minor: MajorMinorType,
+        major: c_uint,
+        minor: c_uint,
         inode: u64,
         offset: u64,
         timestamp: u64,
@@ -376,8 +348,8 @@ impl TraceLineInfo {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct MissingFile {
-    major_no: MajorMinorType,
-    minor_no: MajorMinorType,
+    major_no: c_uint,
+    minor_no: c_uint,
     inode: InodeNumber,
     records: Vec<Record>,
 }
@@ -402,7 +374,7 @@ struct DebugInfo {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct MemTraceSubsystem {
-    device_inode_map: HashMap<DeviceNumber, HashMap<InodeNumber, FileId>>,
+    device_inode_map: HashMap<dev_t, HashMap<InodeNumber, FileId>>,
     // Count of all InodeNumber held by `device_inode_map`. This is handy to assign unique
     // FileId.
     inode_count: u64,
@@ -514,7 +486,7 @@ impl MemTraceSubsystem {
         // walk other devices.
         match symlink_metadata(entry.path()) {
             Ok(lstat) => {
-                if self.mount_info.is_excluded(&lstat.dev())
+                if self.mount_info.is_excluded(&(lstat.dev() as dev_t))
                     || lstat.dev() != device
                     || lstat.file_type().is_symlink()
                 {
@@ -618,8 +590,8 @@ impl TraceSubsystem for MemTraceSubsystem {
             let mut block_size = 0;
             let walker = WalkDir::new(root_path).into_iter();
 
-            for entry in
-                walker.filter_entry(|e| !self.is_excluded(e, *device, &mut privileged_paths))
+            for entry in walker
+                .filter_entry(|e| !self.is_excluded(e, (*device).into(), &mut privileged_paths))
             {
                 let path = match entry {
                     Ok(entry) => entry.path().to_owned(),
@@ -668,8 +640,8 @@ impl TraceSubsystem for MemTraceSubsystem {
         for (device, inode_map) in &self.device_inode_map {
             for (inode, file_id) in inode_map {
                 if !rf.inner.inode_map.contains_key(file_id) {
-                    let major_no: MajorMinorType = major(*device);
-                    let minor_no: MajorMinorType = minor(*device);
+                    let major_no = major(*device) as c_uint;
+                    let minor_no = minor(*device) as c_uint;
                     self.debug_info.missing_files.insert(
                         file_id.clone(),
                         MissingFile { major_no, minor_no, inode: *inode, records: vec![] },
@@ -740,7 +712,6 @@ mod tests {
         " .gms.peent-843  [001] ....   485.545820: mm_filemap_add_to_page_cache: dev 254:6 ino cf3 page=6233ce pfn=58108 ofs=0\n",
         "      an.bg-459  [001] ....   494.029396: mm_filemap_add_to_page_cache: dev 254:3 ino 7cf page=c5b5c7 pfn=373933 ofs=1310720\n",
         "      an.bg-459  [001] ....   494.029398: mm_filemap_add_to_page_cache: dev 254:3 ino 7cf page=b8b9ec pfn=410074 ofs=1314816\n",
-
         // kernel 6.x
         " logcat-686     [006] ..... 148216.040320: mm_filemap_add_to_page_CACHE: dev 254:85 ino 3f15 pfn=0x213bc2 ofs=528384 order=0\n",
         " logcat-686     [001] ..... 148217.776227: mm_filemap_add_to_page_cache: dev 254:85 ino 3f15 pfn=0x21d306 ofs=532480 order=0\n",
@@ -858,16 +829,12 @@ mod tests {
         assert_eq!(mem_tracer.records.len(), 7);
         assert_eq!(mem_tracer.device_inode_map.len(), 1);
         assert_eq!(mem_tracer.device_inode_map.get(&included_dev).unwrap().len(), 2);
-        assert!(mem_tracer
-            .device_inode_map
-            .get(&included_dev)
-            .unwrap()
-            .contains_key(&included_inode1));
-        assert!(mem_tracer
-            .device_inode_map
-            .get(&included_dev)
-            .unwrap()
-            .contains_key(&included_inode2));
+        assert!(
+            mem_tracer.device_inode_map.get(&included_dev).unwrap().contains_key(&included_inode1)
+        );
+        assert!(
+            mem_tracer.device_inode_map.get(&included_dev).unwrap().contains_key(&included_inode2)
+        );
     }
 
     fn new_record(file: u64, offset: u64, length: u64, timestamp: u64) -> Record {
@@ -957,8 +924,8 @@ mod tests {
     }
 
     struct FakeDevice {
-        major: MajorMinorType,
-        minor: MajorMinorType,
+        major: c_uint,
+        minor: c_uint,
         path: PathBuf,
     }
 
@@ -998,21 +965,9 @@ mod tests {
             &[],
             &[],
             vec![
-                FakeDevice {
-                    major: 0 as MajorMinorType,
-                    minor: 1 as MajorMinorType,
-                    path: PathBuf::from("/normal"),
-                },
-                FakeDevice {
-                    major: 2 as MajorMinorType,
-                    minor: 3 as MajorMinorType,
-                    path: PathBuf::from("/excluded"),
-                },
-                FakeDevice {
-                    major: 4 as MajorMinorType,
-                    minor: 5 as MajorMinorType,
-                    path: PathBuf::from("/included"),
-                },
+                FakeDevice { major: 0, minor: 1, path: PathBuf::from("/normal") },
+                FakeDevice { major: 2, minor: 3, path: PathBuf::from("/excluded") },
+                FakeDevice { major: 4, minor: 5, path: PathBuf::from("/included") },
             ],
         );
 
@@ -1032,21 +987,9 @@ mod tests {
             &[String::from("/excluded")],
             &[],
             vec![
-                FakeDevice {
-                    major: 0 as MajorMinorType,
-                    minor: 1 as MajorMinorType,
-                    path: PathBuf::from("/normal"),
-                },
-                FakeDevice {
-                    major: 2 as MajorMinorType,
-                    minor: 3 as MajorMinorType,
-                    path: PathBuf::from("/excluded"),
-                },
-                FakeDevice {
-                    major: 4 as MajorMinorType,
-                    minor: 5 as MajorMinorType,
-                    path: PathBuf::from("/included"),
-                },
+                FakeDevice { major: 0, minor: 1, path: PathBuf::from("/normal") },
+                FakeDevice { major: 2, minor: 3, path: PathBuf::from("/excluded") },
+                FakeDevice { major: 4, minor: 5, path: PathBuf::from("/included") },
             ],
         );
 
@@ -1068,21 +1011,9 @@ mod tests {
             &[],
             &[String::from("/included")],
             vec![
-                FakeDevice {
-                    major: 0 as MajorMinorType,
-                    minor: 1 as MajorMinorType,
-                    path: PathBuf::from("/normal"),
-                },
-                FakeDevice {
-                    major: 2 as MajorMinorType,
-                    minor: 3 as MajorMinorType,
-                    path: PathBuf::from("/excluded"),
-                },
-                FakeDevice {
-                    major: 4 as MajorMinorType,
-                    minor: 5 as MajorMinorType,
-                    path: PathBuf::from("/included"),
-                },
+                FakeDevice { major: 0, minor: 1, path: PathBuf::from("/normal") },
+                FakeDevice { major: 2, minor: 3, path: PathBuf::from("/excluded") },
+                FakeDevice { major: 4, minor: 5, path: PathBuf::from("/included") },
             ],
         );
 
@@ -1103,26 +1034,14 @@ mod tests {
             &[String::from("/included/excluded")],
             &[String::from("/included")],
             vec![
+                FakeDevice { major: 0, minor: 1, path: PathBuf::from("/not_start_with/included") },
                 FakeDevice {
-                    major: 0 as MajorMinorType,
-                    minor: 1 as MajorMinorType,
-                    path: PathBuf::from("/not_start_with/included"),
-                },
-                FakeDevice {
-                    major: 2 as MajorMinorType,
-                    minor: 3 as MajorMinorType,
+                    major: 2,
+                    minor: 3,
                     path: PathBuf::from("/included/not_start_with/excluded"),
                 },
-                FakeDevice {
-                    major: 4 as MajorMinorType,
-                    minor: 5 as MajorMinorType,
-                    path: PathBuf::from("/included/excluded"),
-                },
-                FakeDevice {
-                    major: 6 as MajorMinorType,
-                    minor: 7 as MajorMinorType,
-                    path: PathBuf::from("/included/not_excluded"),
-                },
+                FakeDevice { major: 4, minor: 5, path: PathBuf::from("/included/excluded") },
+                FakeDevice { major: 6, minor: 7, path: PathBuf::from("/included/not_excluded") },
             ],
         );
 
@@ -1131,9 +1050,9 @@ mod tests {
         let excluded_device_number = makedev(4, 5);
         let included_device_number = makedev(6, 7);
 
-        assert!(mount_info
-            .included_devices
-            .contains_key(&not_start_with_excluded_prefix_device_number));
+        assert!(
+            mount_info.included_devices.contains_key(&not_start_with_excluded_prefix_device_number)
+        );
         assert!(mount_info.included_devices.contains_key(&included_device_number));
 
         assert!(!mount_info.included_devices.contains_key(&not_start_with_included_device_number));

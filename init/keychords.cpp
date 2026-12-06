@@ -140,6 +140,14 @@ bool Keychords::GeteventEnable(int fd) {
     int version;
     if (::ioctl(fd, EVIOCGVERSION, &version)) return false;
 
+    Keychords::Mask types(EV_MAX);
+    if (::ioctl(fd, EVIOCGBIT(0, types.bytesize()), types.data()) == -1) {
+        return false;
+    }
+    if (!types.GetBit(EV_KEY) || types.GetBit(EV_ABS)) {
+        return false;
+    }
+
 #ifdef EVIOCSMASK
     static auto EviocsmaskSupported = true;
     if (EviocsmaskSupported) {
@@ -187,7 +195,7 @@ bool Keychords::GeteventEnable(int fd) {
         LambdaCheck();
     }
     if (auto result = epoll_->RegisterHandler(fd, [this, fd]() { this->LambdaHandler(fd); });
-        !result.ok()) {
+        !result.has_value()) {
         LOG(WARNING) << "Could not register keychord epoll handler: " << result.error();
         return false;
     }
@@ -272,7 +280,7 @@ void Keychords::GeteventOpenDevice() {
     if (inotify_fd_ >= 0) {
         if (auto result =
                     epoll_->RegisterHandler(inotify_fd_, [this]() { this->InotifyHandler(); });
-            !result.ok()) {
+            !result.has_value()) {
             LOG(WARNING) << "Could not register keychord epoll handler: " << result.error();
         }
     }

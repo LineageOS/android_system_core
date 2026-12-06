@@ -1,7 +1,16 @@
+# LINT.IfChange
 LIBPROCESSGROUP_1 {
   global:
     _Z16KillProcessGroupjiibbNSt3__16chrono10time_pointINS0_12steady_clockENS0_8durationIxNS_5ratioILx1ELx1000000000EEEEEEE; # platform-only
+    _Z18createProcessGroupjjib; # platform-only
+    _Z24createCGroupForCloneIntojiy; # platform-only
+    _Z29CgroupGetAttributePathForUserNSt3__117basic_string_viewIcNS_11char_traitsIcEEEEjRNS_12basic_stringIcS2_NS_9allocatorIcEEEE; # platform-only
+    _Z30CgroupOpenAttributePathForUserj; # platform-only
+    _Z36CgroupGetAttributePathFileDescriptorv;  # platform-only
+    _Z37CgroupGetRelativeAttributePathForUserNSt3__117basic_string_viewIcNS_11char_traitsIcEEEERNS_12basic_stringIcS2_NS_9allocatorIcEEEE; # platform-only
+    _Z40CgroupGetRelativeAttributePathForProcessNSt3__117basic_string_viewIcNS_11char_traitsIcEEEEiRNS_12basic_stringIcS2_NS_9allocatorIcEEEE; # platform-only
 
   # Export all other symbols, since they've already been exposed to mainline modules, and vendor
   # code with stability guarantees. :'(
 };
+# LINT.ThenChange(libprocessgroup.map)

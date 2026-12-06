@@ -223,6 +223,17 @@ For example
     parallel_restorecon_dir /sys/devices/platform
     parallel_restorecon_dir /sys/devices/platform/soc
 
+Ueventd coldboot can be configured to prioritize the creation of specific subsystems. This is
+useful for subsystems that are critical for early boot (e.g. `drm` for boot animation). Note that
+the relative priority between multiple prioritized subsystems is not defined at this time.
+
+This feature is guarded by the `com.android.init.flags.ueventd_priority_subsystems` flag.
+
+    priority_subsystems <subsystem> [ <subsystem> ]*
+
+For example
+    priority_subsystems drm
+
 ## Parallel uevent main loop
 --------
 After coldboot is complete, ueventd enters its main loop. The main loop handles all uevents that

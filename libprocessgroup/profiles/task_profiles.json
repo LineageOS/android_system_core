@@ -26,9 +26,19 @@
       "File": "memory.events"
     },
     {
+      "Name": "MemEventsLocal",
+      "Controller": "memory",
+      "File": "memory.events.local"
+    },
+    {
       "Name": "MemStats",
       "Controller": "memory",
       "File": "memory.stat"
+    },
+    {
+      "Name": "MemCurrent",
+      "Controller": "memory",
+      "File": "memory.current"
     },
     {
       "Name": "MemHigh",
@@ -46,11 +56,6 @@
       "Controller": "memory",
       "File": "memory.soft_limit_in_bytes",
       "FileV2": "memory.low"
-    },
-    {
-      "Name": "MemSwappiness",
-      "Controller": "memory",
-      "File": "memory.swappiness"
     },
     {
       "Name": "SwapMax",
@@ -619,15 +624,6 @@
             "Name": "MemSoftLimit",
             "Value": "16M"
           }
-        },
-        {
-          "Name": "SetAttribute",
-          "Params":
-          {
-            "Name": "MemSwappiness",
-            "Value": "150"
-
-          }
         }
       ]
     },
@@ -640,14 +636,6 @@
           {
             "Name": "MemSoftLimit",
             "Value": "512M"
-          }
-        },
-        {
-          "Name": "SetAttribute",
-          "Params":
-          {
-            "Name": "MemSwappiness",
-            "Value": "100"
           }
         }
       ]

@@ -318,6 +318,10 @@ static void ReadCrashInfo(unique_fd& fd, siginfo_t* siginfo,
   if (rc == -1) {
     PLOG(FATAL) << "failed to read target ucontext";
   }
+  if (static_cast<size_t>(rc) < sizeof(crash_info->c.version)) {
+    LOG(FATAL) << "Only read " << rc
+               << " bytes when reading target crash information, not enough to determine version";
+  }
   ssize_t expected_size = 0;
   switch (crash_info->c.version) {
     case 1:
@@ -327,6 +331,9 @@ static void ReadCrashInfo(unique_fd& fd, siginfo_t* siginfo,
       break;
 
     case 4:
+      // Dynamic executable version, which should not require any
+      // changes even if the format changes because the value is
+      // set from the linker on device.
       expected_size = sizeof(CrashInfo);
       break;
 
@@ -345,13 +352,9 @@ static void ReadCrashInfo(unique_fd& fd, siginfo_t* siginfo,
       process_info->fdsan_table_address = crash_info->d.fdsan_table_address;
       process_info->gwp_asan_state = crash_info->d.gwp_asan_state;
       process_info->gwp_asan_metadata = crash_info->d.gwp_asan_metadata;
-      process_info->scudo_stack_depot = crash_info->d.scudo_stack_depot;
-      process_info->scudo_stack_depot_size = crash_info->d.scudo_stack_depot_size;
-      process_info->scudo_region_info = crash_info->d.scudo_region_info;
-      process_info->scudo_ring_buffer = crash_info->d.scudo_ring_buffer;
-      process_info->scudo_ring_buffer_size = crash_info->d.scudo_ring_buffer_size;
       *recoverable_crash = crash_info->d.recoverable_crash;
       process_info->crash_detail_page = crash_info->d.crash_detail_page;
+      memcpy(process_info->reports, crash_info->d.reports, sizeof(process_info->reports));
       FALLTHROUGH_INTENDED;
     case 1:
     case 2:
@@ -491,7 +494,6 @@ static bool GetGuestRegistersFromCrashedProcess(pid_t tid, NativeBridgeGuestRegs
     return false;
   }
 #else
-  // TODO(b/339287219): Add case for Riscv host.
   return false;
 #endif
   auto ptr_to_guest_slot = base + TLS_SLOT_NATIVE_BRIDGE_GUEST_STATE * sizeof(uintptr_t);

@@ -16,4 +16,13 @@
 
 package android.os.storaged;
 
-parcelable UidInfo cpp_header "include/uid_info.h";
+import android.os.storaged.IoStats;
+import android.os.storaged.TaskInfo;
+
+/** @hide */
+parcelable UidInfo {
+    int uid;
+    @utf8InCpp String name;
+    IoStats[] io;
+    TaskInfo[] tasks;
+}

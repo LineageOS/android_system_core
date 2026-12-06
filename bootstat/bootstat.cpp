@@ -880,6 +880,9 @@ std::string getSubreason(const std::string& content, size_t pos, bool quoted) {
 
 void addKernelPanicSubReason(const pstoreConsole& console, std::string& ret) {
   // Check for kernel panic types to refine information
+  // Kernels newer than 5.0 have a different message for sysrq triggered
+  // crash, which is handled by panicReasons below. This check is for older
+  // kernels and Android daemons that leave this message in console messages.
   if ((console.rfind("SysRq : Trigger a crash") != std::string::npos) ||
       (console.rfind("PC is at sysrq_handle_crash+") != std::string::npos)) {
     ret = "kernel_panic,sysrq";
@@ -928,6 +931,7 @@ void addKernelPanicSubReason(const pstoreConsole& console, std::string& ret) {
       {"subsys-restart: Resetting the SoC - adsp crashed.", "adsp"},
       {"subsys-restart: Resetting the SoC - dsps crashed.", "dsps"},
       {"subsys-restart: Resetting the SoC - wcnss crashed.", "wcnss"},
+      {"sysrq triggered crash", "sysrq"},   // for kernel >= 5.0
   };
 
   ret = "kernel_panic";
@@ -1172,13 +1176,21 @@ std::string BootReasonStrToReason(const std::string& boot_reason) {
     //       possibly offer hardware-specific clues from the PMIC.
   }
 
-  // If unknown left over from above, make it "reboot,<boot_reason>"
+  // If unknown left over from above, make it "reboot,<boot_reason>" or "shutdown,<boot_reason>"
   if (ret == "") {
-    ret = "reboot";
-    if (android::base::StartsWith(reason, "reboot")) {
-      reason = reason.substr(strlen("reboot"));
+    if (android::base::StartsWith(reason, "shutdown")) {
+      ret = "shutdown";
+      reason = reason.substr(strlen("shutdown"));
       while ((reason[0] == ',') || (reason[0] == '_')) {
         reason = reason.substr(1);
+      }
+    } else {
+      ret = "reboot";
+      if (android::base::StartsWith(reason, "reboot")) {
+        reason = reason.substr(strlen("reboot"));
+        while ((reason[0] == ',') || (reason[0] == '_')) {
+          reason = reason.substr(1);
+        }
       }
     }
     if (reason != "") {

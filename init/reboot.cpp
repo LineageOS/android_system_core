@@ -171,7 +171,7 @@ static void TurnOffBacklight() {
         LOG(WARNING) << "cannot find blank_screen in TurnOffBacklight";
         return;
     }
-    if (auto result = service->Start(); !result.ok()) {
+    if (auto result = service->Start(); !result.has_value()) {
         LOG(WARNING) << "Could not start blank_screen service: " << result.error();
     }
 }
@@ -868,6 +868,10 @@ static void DoReboot(unsigned int cmd, const std::string& reason,
     if (GetDataFsType().empty()) {
         sync();
         LogShutdownTime(UMOUNT_STAT_SKIPPED, t);
+        // Terminate all active userspace processes before rebooting. This prevents
+        // pKVM from intercepting warm reset calls as a security precaution while
+        // crosvm_security_vm is still holding guest pages.
+        KillAllProcesses(true);
         RebootSystem(cmd, reboot_target, reason);
         abort();
     }
@@ -881,7 +885,7 @@ static void DoReboot(unsigned int cmd, const std::string& reason,
             // keep debugging tools until non critical ones are all gone.
             s->SetShutdownCritical();
         } else if (to_starts.count(s->name())) {
-            if (auto result = s->Start(); !result.ok()) {
+            if (auto result = s->Start(); !result.has_value()) {
                 LOG(ERROR) << "Could not start shutdown 'to_start' service '" << s->name()
                            << "': " << result.error();
             }
@@ -890,7 +894,7 @@ static void DoReboot(unsigned int cmd, const std::string& reason,
             // Need these for shutdown animations.
         } else if (s->IsShutdownCritical()) {
             // Start shutdown critical service if not started.
-            if (auto result = s->Start(); !result.ok()) {
+            if (auto result = s->Start(); !result.has_value()) {
                 LOG(ERROR) << "Could not start shutdown critical service '" << s->name()
                            << "': " << result.error();
             }
@@ -978,7 +982,7 @@ static void DoReboot(unsigned int cmd, const std::string& reason,
 
     LOG(INFO) << "Ready to unmount apexes. So far shutdown sequence took " << t;
     // 6. unmount active apexes, otherwise they might prevent clean unmount of /data.
-    if (auto ret = UnmountAllApexes(); !ret.ok()) {
+    if (auto ret = UnmountAllApexes(); !ret.has_value()) {
         LOG(ERROR) << ret.error();
     }
     UmountStat stat = TryUmount(cmd, clean_shutdown_timeout - t.duration());

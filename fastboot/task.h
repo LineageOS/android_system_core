@@ -15,6 +15,7 @@
 //
 #pragma once
 
+#include <map>
 #include <string>
 
 #include "super_flash_helper.h"
@@ -85,7 +86,8 @@ class RebootTask : public Task {
 class OptimizedFlashSuperTask : public Task {
   public:
     OptimizedFlashSuperTask(const std::string& super_name, std::unique_ptr<SuperFlashHelper> helper,
-                            SparsePtr sparse_layout, uint64_t super_size, const FlashingPlan* fp);
+                            std::map<std::string, SparsePtr> sparse_layouts, uint64_t super_size,
+                            const FlashingPlan* fp);
     virtual OptimizedFlashSuperTask* AsOptimizedFlashSuperTask() override { return this; }
 
     static std::unique_ptr<OptimizedFlashSuperTask> Initialize(
@@ -99,7 +101,7 @@ class OptimizedFlashSuperTask : public Task {
   private:
     const std::string super_name_;
     std::unique_ptr<SuperFlashHelper> helper_;
-    SparsePtr sparse_layout_;
+    std::map<std::string, SparsePtr> sparse_layouts_;
     uint64_t super_size_;
     const FlashingPlan* fp_;
 };
@@ -152,4 +154,16 @@ class WipeTask : public Task {
   private:
     const FlashingPlan* fp_;
     const std::string pname_;
+};
+
+class OemTask : public Task {
+  public:
+    OemTask(const FlashingPlan* fp, const std::string& cmd, const std::vector<std::string>& args);
+    void Run() override;
+    std::string ToString() const override;
+
+  private:
+    const FlashingPlan* fp_;
+    const std::string cmd_;
+    const std::vector<std::string> args_;
 };

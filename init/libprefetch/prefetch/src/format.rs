@@ -24,6 +24,7 @@ use std::os::unix::fs::MetadataExt;
 use std::time::SystemTime;
 
 use crc32fast::Hasher;
+use libc::dev_t;
 use log::debug;
 use regex::Regex;
 use serde::Deserializer;
@@ -40,9 +41,6 @@ static MINOR_VERSION: u16 = 1;
 
 /// Represents inode number which is unique within a filesystem.
 pub(crate) type InodeNumber = u64;
-
-/// Represents device number which is unique for given block device.
-pub(crate) type DeviceNumber = u64;
 
 /// Convenience name for string that represents a path.
 pub(crate) type PathString = String;
@@ -128,7 +126,7 @@ pub struct InodeInfo {
     pub(crate) paths: Vec<PathString>,
 
     // Block device number on which the file is located.
-    pub(crate) device_number: DeviceNumber,
+    pub(crate) device_number: dev_t,
 }
 
 impl InodeInfo {
@@ -137,7 +135,7 @@ impl InodeInfo {
         inode_number: InodeNumber,
         file_size: u64,
         paths: Vec<String>,
-        device_number: DeviceNumber,
+        device_number: dev_t,
     ) -> Self {
         Self { inode_number, file_size, paths, device_number }
     }
@@ -333,7 +331,7 @@ where
 #[derive(Clone, Debug, Default, Deserialize, Serialize, Eq, PartialEq)]
 pub(crate) struct RecordsFileInner {
     // One instance per mounted block device.
-    pub(crate) filesystems: SerializableHashMap<DeviceNumber, FsInfo>,
+    pub(crate) filesystems: SerializableHashMap<dev_t, FsInfo>,
 
     /// Helps to get to a file path from a given `FileId`.
     /// One instance per file to be prefetched.
@@ -443,7 +441,7 @@ impl RecordsFile {
                 inode_number: stat.ino(),
                 file_size: stat.len(),
                 paths: vec![path],
-                device_number: stat.dev(),
+                device_number: stat.dev() as dev_t,
             },
         )
     }
@@ -624,7 +622,7 @@ pub mod tests {
                     inode_number: i,
                     file_size: i * 10,
                     paths: vec![format!("/hello/{}", i)],
-                    device_number: i + 10,
+                    device_number: (i + 10) as dev_t,
                 },
             )
         }

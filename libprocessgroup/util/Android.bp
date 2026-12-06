@@ -21,7 +21,6 @@ package {
 
 cc_library_static {
     name: "libprocessgroup_util",
-    cpp_std: "gnu++23",
     vendor_available: true,
     product_available: true,
     ramdisk_available: true,
@@ -48,11 +47,4 @@ cc_library_static {
     static_libs: [
         "libjsoncpp",
     ],
-}
-
-cc_test {
-    name: "libprocessgroup_util_test",
-    static_libs: ["libprocessgroup_util"],
-    srcs: ["tests/util.cpp"],
-    test_suites: ["general-tests"],
 }

@@ -63,13 +63,25 @@ std::unique_ptr<Task> ParseCommand(FlashingPlan* fp, std::string command) {
 // tests if tasks_a is a superset of tasks_b. Used for checking to ensure all partitions flashed
 // from hardcoded image list is also flashed in new fastboot-info.txt
 static bool compareTaskList(std::vector<std::unique_ptr<Task>>& tasks_a,
-                            std::vector<std::unique_ptr<Task>>& tasks_b) {
+                            std::vector<std::unique_ptr<Task>>& tasks_b, const FlashingPlan* fp) {
     std::set<std::string> list;
+    bool has_flash_super = false;
     for (auto& task : tasks_a) {
         list.insert(task->ToString());
+        if (auto flash_task = task->AsFlashTask()) {
+            if (flash_task->GetPartition() == "super") {
+                has_flash_super = true;
+            }
+        }
     }
     for (auto& task : tasks_b) {
         if (list.find(task->ToString()) == list.end()) {
+            if (auto flash_task = task->AsFlashTask()) {
+                if (has_flash_super &&
+                    FlashTask::IsDynamicPartition(fp->source.get(), flash_task)) {
+                    continue;
+                }
+            }
             std::cout << "ERROR: " << task->ToString()
                       << " not found in task list created by fastboot-info.txt";
             return false;
@@ -221,17 +233,13 @@ TEST_F(ParseTest, CorrectTaskLists) {
                                              is_non_flash_task),
                               fastboot_info_tasks.end());
 
-    if (!compareTaskList(fastboot_info_tasks, hardcoded_tasks)) {
+    if (!compareTaskList(fastboot_info_tasks, hardcoded_tasks, fp.get())) {
         std::cout << "\n\n---Hardcoded Task List---\n"
                   << tasksToString(hardcoded_tasks) << "\n---Fastboot-Info Task List---\n"
                   << tasksToString(fastboot_info_tasks);
     }
 
-    ASSERT_TRUE(compareTaskList(fastboot_info_tasks, hardcoded_tasks));
-
-    ASSERT_TRUE(fastboot_info_tasks.size() >= hardcoded_tasks.size())
-            << "size of fastboot-info task list: " << fastboot_info_tasks.size()
-            << " size of hardcoded task list: " << hardcoded_tasks.size();
+    ASSERT_TRUE(compareTaskList(fastboot_info_tasks, hardcoded_tasks, fp.get()));
 }
 TEST_F(ParseTest, IsDynamicPartitiontest) {
     if (!get_android_product_out()) {

@@ -18,6 +18,8 @@
 
 #include <memory>
 #include <string>
+
+#include <bionic/malloc.h>
 #include <vector>
 
 #include <unwindstack/Regs.h>
@@ -54,14 +56,10 @@ struct ProcessInfo {
   uintptr_t fdsan_table_address = 0;
   uintptr_t gwp_asan_state = 0;
   uintptr_t gwp_asan_metadata = 0;
-  uintptr_t scudo_stack_depot = 0;
-  uintptr_t scudo_region_info = 0;
-  uintptr_t scudo_ring_buffer = 0;
-  size_t scudo_ring_buffer_size = 0;
-  size_t scudo_stack_depot_size = 0;
 
   bool has_fault_address = false;
   uintptr_t untagged_fault_address = 0;
   uintptr_t maybe_tagged_fault_address = 0;
   uintptr_t crash_detail_page = 0;
+  android_mallopt_error_report_t reports[3] = {};
 };

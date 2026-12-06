@@ -27,6 +27,7 @@
 #include <unordered_map>
 
 #include <android-base/unique_fd.h>
+#include <bionic/malloc.h>
 
 #include "open_files_list.h"
 #include "tombstone.pb.h"
@@ -36,6 +37,7 @@
 class BacktraceFrame;
 class Cause;
 class Tombstone;
+struct debugger_process_info;
 
 namespace unwindstack {
 struct FrameData;
@@ -60,8 +62,10 @@ void engrave_tombstone(android::base::unique_fd output_fd, android::base::unique
                        std::string* amfd_data, const Architecture* guest_arch = nullptr,
                        unwindstack::AndroidUnwinder* guest_unwinder = nullptr);
 
-void engrave_tombstone_ucontext(int tombstone_fd, int proto_fd, uint64_t abort_msg_address,
-                                siginfo_t* siginfo, ucontext_t* ucontext);
+void engrave_tombstone_ucontext(int tombstone_fd, int proto_fd,
+                                const debugger_process_info* process_info, siginfo_t* siginfo,
+                                ucontext_t* ucontext,
+                                const android_mallopt_fault_info_t* fault_info);
 
 void engrave_tombstone_proto(Tombstone* tombstone, unwindstack::AndroidUnwinder* unwinder,
                              const std::unordered_map<uint64_t, std::string>& vmflags,

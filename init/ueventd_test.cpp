@@ -33,8 +33,15 @@
 #include <selinux/label.h>
 #include <selinux/selinux.h>
 
+#include "uevent_dependency_graph.h"
+#include "uevent_handler.h"
+#include "ueventd.h"
+
 using namespace std::chrono_literals;
 using namespace std::string_literals;
+
+namespace android {
+namespace init {
 
 template <typename T, typename F>
 void WriteFromMultipleThreads(std::vector<std::pair<std::string, T>>& files_and_parameters,
@@ -198,3 +205,55 @@ TEST(ueventd, selabel_lookup_MultiThreaded) {
     EXPECT_EQ(0U, num_context_check_failures);
     EXPECT_GT(num_successes, 0U);
 }
+
+class MockUeventHandler : public UeventHandler {
+  public:
+    void HandleUevent(const Uevent& uevent) override { handled_events.push_back(uevent); }
+    void EnqueueUevent(const Uevent& uevent, ThreadPool& thread_pool) override {}
+
+    std::vector<Uevent> handled_events;
+};
+
+TEST(ueventd, GetTaskPriority) {
+    Uevent modalias_uevent{.modalias = "pci:xxxx"};
+    EXPECT_EQ(kPriorityModalias, GetTaskPriority(modalias_uevent));
+
+    Uevent firmware_add_uevent{.action = "add", .subsystem = "firmware"};
+    EXPECT_EQ(kPriorityFirmware, GetTaskPriority(firmware_add_uevent));
+
+    Uevent firmware_remove_uevent{.action = "remove", .subsystem = "firmware"};
+    EXPECT_EQ(kPriorityDevice, GetTaskPriority(firmware_remove_uevent));
+
+    Uevent device_uevent{.action = "add", .subsystem = "block"};
+    EXPECT_EQ(kPriorityDevice, GetTaskPriority(device_uevent));
+}
+
+TEST(ueventd, HandleUeventTask) {
+    auto handler = std::make_shared<MockUeventHandler>();
+    std::vector<std::shared_ptr<UeventHandler>> handlers = {handler};
+    UeventDependencyGraph graph;
+
+    Uevent parent_uevent{.action = "add", .path = "/devices/platform/test", .seqnum = 1};
+    Uevent child_uevent{.action = "add", .path = "/devices/platform/test/child", .seqnum = 2};
+
+    graph.Add(parent_uevent);
+    graph.Add(child_uevent);
+
+    auto next_event = graph.PopDependencyFreeEvent();
+    ASSERT_TRUE(next_event.has_value());
+    EXPECT_EQ(1, next_event->seqnum);
+
+    EXPECT_FALSE(graph.PopDependencyFreeEvent().has_value());
+
+    HandleUeventTask(*next_event, handlers, graph);
+
+    ASSERT_EQ(1U, handler->handled_events.size());
+    EXPECT_EQ(1, handler->handled_events[0].seqnum);
+
+    next_event = graph.PopDependencyFreeEvent();
+    ASSERT_TRUE(next_event.has_value());
+    EXPECT_EQ(2, next_event->seqnum);
+}
+
+}  // namespace init
+}  // namespace android

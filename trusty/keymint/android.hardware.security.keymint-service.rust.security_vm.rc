@@ -1,0 +1,13 @@
+service system.keymint-service.trusty_system_vm \
+  /system_ext/bin/hw/android.hardware.security.keymint-service.trusty_system_vm \
+              --skip-hal shared-secret --skip-hal secure-clock \
+              --skip-hal remotely-provisioned-component --skip-hal keymint-device
+    disabled
+    user nobody
+    group drmrpc
+    oneshot
+
+# TODO(b/357821690): Start the KeyMint HALs when the KeyMint VM is ready once the Trusty VM
+# has a mechanism to notify the host.
+on post-fs && property:trusty.security_vm.keymint.enabled=1
+    start system.keymint-service.trusty_system_vm

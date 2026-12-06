@@ -48,7 +48,7 @@ class FirstStageMountAndroid final : public FirstStageMount {
     void CopyDsuAvbKeys();
 
     bool dsu_not_on_userdata_ = false;
-    bool use_snapuserd_ = false;
+    bool snapshots_active_ = false;
     bool data_on_userdata_ = false;
 };
 

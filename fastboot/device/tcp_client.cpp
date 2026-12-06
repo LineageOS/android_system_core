@@ -24,6 +24,9 @@
 #include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 
+using android::base::ErrnoError;
+using android::base::Error;
+
 static constexpr int kDefaultPort = 5554;
 static constexpr int kProtocolVersion = 1;
 static constexpr int kHandshakeTimeoutMs = 2000;
@@ -46,15 +49,19 @@ static void EncodeMessageLength(uint64_t length, void* buffer) {
 }
 
 ClientTcpTransport::ClientTcpTransport() {
-    service_ = Socket::NewServer(Socket::Protocol::kTcp, kDefaultPort);
+    if (auto result = Socket::NewServer(Socket::Protocol::kTcp, kDefaultPort); result.ok()) {
+        service_ = std::move(*result);
+    } else {
+        LOG(ERROR) << "Failed to create Socket::NewServer: " << result.error().message();
+    }
 
     // A workaround to notify recovery to continue its work.
     android::base::SetProperty("sys.usb.ffs.ready", "1");
 }
 
-ssize_t ClientTcpTransport::Read(void* data, size_t len) {
+Result<size_t> ClientTcpTransport::Read(void* data, size_t len) {
     if (len > SSIZE_MAX) {
-        return -1;
+        return Error() << "ClientTcpTransport: length exceeds bounds";
     }
 
     size_t total_read = 0;
@@ -66,14 +73,15 @@ ssize_t ClientTcpTransport::Read(void* data, size_t len) {
             }
 
             char buffer[8];
-            if (socket_->ReceiveAll(buffer, 8, 0) == 8) {
+            auto result = socket_->ReceiveAll(buffer, 8, 0);
+            if (result.ok() && *result == 8) {
                 message_bytes_left_ = ExtractMessageLength(buffer);
             } else {
                 // If connection is closed by host, Receive will return 0 immediately.
                 socket_.reset(nullptr);
                 // In DATA phase, return error.
                 if (downloading_) {
-                    return -1;
+                    return Error() << "connection closed during DATA phase";
                 }
             }
         }
@@ -82,12 +90,13 @@ ssize_t ClientTcpTransport::Read(void* data, size_t len) {
         if (read_length > message_bytes_left_) {
             read_length = message_bytes_left_;
         }
-        ssize_t bytes_read =
+        auto result =
                 socket_->ReceiveAll(reinterpret_cast<char*>(data) + total_read, read_length, 0);
-        if (bytes_read == -1) {
+        if (!result.ok()) {
             socket_.reset(nullptr);
-            return -1;
+            return result.error();
         } else {
+            size_t bytes_read = *result;
             message_bytes_left_ -= bytes_read;
             total_read += bytes_read;
         }
@@ -99,9 +108,9 @@ ssize_t ClientTcpTransport::Read(void* data, size_t len) {
     return total_read;
 }
 
-ssize_t ClientTcpTransport::Write(const void* data, size_t len) {
+Result<size_t> ClientTcpTransport::Write(const void* data, size_t len) {
     if (socket_ == nullptr || len > SSIZE_MAX) {
-        return -1;
+        return Error() << "invalid socket or length";
     }
 
     // Use multi-buffer writes for better performance.
@@ -110,7 +119,7 @@ ssize_t ClientTcpTransport::Write(const void* data, size_t len) {
 
     if (!socket_->Send(std::vector<cutils_socket_buffer_t>{{header, 8}, {data, len}})) {
         socket_.reset(nullptr);
-        return -1;
+        return ErrnoError() << "Send failed";
     }
 
     // In DATA phase
@@ -123,35 +132,36 @@ ssize_t ClientTcpTransport::Write(const void* data, size_t len) {
     return len;
 }
 
-int ClientTcpTransport::Close() {
-    if (socket_ == nullptr) {
-        return -1;
-    }
+void ClientTcpTransport::Close() {
     socket_.reset(nullptr);
-
-    return 0;
 }
 
-int ClientTcpTransport::Reset() {
-    return Close();
+void ClientTcpTransport::Reset() {
+    Close();
 }
 
 void ClientTcpTransport::ListenFastbootSocket() {
     while (true) {
-        socket_ = service_->Accept();
+        auto result = service_->Accept();
+        if (!result.ok()) {
+            LOG(ERROR) << "Accept failed: " << result.error().message();
+            continue;
+        }
+        socket_ = std::move(*result);
 
         // Handshake
         char buffer[kHandshakeLength + 1];
         buffer[kHandshakeLength] = '\0';
-        if (socket_->ReceiveAll(buffer, kHandshakeLength, kHandshakeTimeoutMs) !=
-            kHandshakeLength) {
-            PLOG(ERROR) << "No Handshake message received";
+        auto handshake = socket_->ReceiveAll(buffer, kHandshakeLength, kHandshakeTimeoutMs);
+        if (!handshake.ok() || *handshake != kHandshakeLength) {
+            LOG(ERROR) << "No Handshake message received: "
+                       << (handshake.ok() ? "incomplete read" : handshake.error().message());
             socket_.reset(nullptr);
             continue;
         }
 
         if (memcmp(buffer, "FB", 2) != 0) {
-            PLOG(ERROR) << "Unrecognized initialization message";
+            LOG(ERROR) << "Unrecognized initialization message";
             socket_.reset(nullptr);
             continue;
         }

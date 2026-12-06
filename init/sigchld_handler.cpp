@@ -28,9 +28,10 @@
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/scopeguard.h>
-#include <android-base/stringprintf.h>
+#include <android-base/strings.h>
 #include <procinfo/process.h>
 
+#include <string>
 #include <thread>
 
 #include "epoll.h"
@@ -42,7 +43,7 @@
 using android::base::boot_clock;
 using android::base::make_scope_guard;
 using android::base::ReadFileToString;
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::Timer;
 
 namespace android {
@@ -81,19 +82,21 @@ static pid_t ReapOneProcess() {
         service = ServiceList::GetInstance().FindService(pid, &Service::pid);
 
         if (service) {
-            name = StringPrintf("Service '%s' (pid %d)", service->name().c_str(), pid);
+            name = StrCat("Service '", service->name(), "' (pid ", std::to_string(pid), ")");
             if (service->flags() & SVC_EXEC) {
                 auto exec_duration = boot_clock::now() - service->time_started();
                 auto exec_duration_ms =
                     std::chrono::duration_cast<std::chrono::milliseconds>(exec_duration).count();
-                wait_string = StringPrintf(" waiting took %f seconds", exec_duration_ms / 1000.0f);
+                wait_string = StrCat(" waiting took ",
+                                     std::to_string(exec_duration_ms / 1000.0f), " seconds");
             } else if (service->flags() & SVC_ONESHOT) {
                 auto exec_duration = boot_clock::now() - service->time_started();
                 auto exec_duration_ms =
                         std::chrono::duration_cast<std::chrono::milliseconds>(exec_duration)
                                 .count();
-                wait_string = StringPrintf(" oneshot service took %f seconds in background",
-                                           exec_duration_ms / 1000.0f);
+                wait_string = StrCat(" oneshot service took ",
+                                     std::to_string(exec_duration_ms / 1000.0f),
+                                     " seconds in background");
             }
         } else {
             android::procinfo::ProcessInfo info;
@@ -164,10 +167,10 @@ void WaitToBeReaped(int sigchld_fd, const std::vector<pid_t>& pids,
     Timer t;
     Epoll epoll;
     if (sigchld_fd >= 0) {
-        if (auto result = epoll.Open(); result.ok()) {
+        if (auto result = epoll.Open(); result.has_value()) {
             result =
                     epoll.RegisterHandler(sigchld_fd, [sigchld_fd]() { HandleSignal(sigchld_fd); });
-            if (!result.ok()) {
+            if (!result.has_value()) {
                 LOG(WARNING) << __func__
                              << " RegisterHandler() failed. Falling back to sleep_for(): "
                              << result.error();
@@ -184,7 +187,7 @@ void WaitToBeReaped(int sigchld_fd, const std::vector<pid_t>& pids,
     while (!alive_pids.empty() && t.duration() < timeout) {
         if (sigchld_fd >= 0) {
             auto result = epoll.Wait(std::max(timeout - t.duration(), 0ms));
-            if (result.ok()) {
+            if (result.has_value()) {
                 ReapAndRemove(alive_pids);
                 continue;
             } else {
@@ -198,7 +201,7 @@ void WaitToBeReaped(int sigchld_fd, const std::vector<pid_t>& pids,
               << alive_pids.size() << " of them still running";
     for (pid_t pid : alive_pids) {
         std::string status = "(no-such-pid)";
-        ReadFileToString(StringPrintf("/proc/%d/status", pid), &status);
+        ReadFileToString(StrCat("/proc/", std::to_string(pid), "/status"), &status);
         LOG(INFO) << "Still running: " << pid << '\n' << status;
     }
 }

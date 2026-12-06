@@ -16,12 +16,12 @@
 
 #pragma once
 
-#ifdef ANDROID_UTILS_CUSTOM_ALLOCATOR
-
 #include <cstddef>
 #include <cstdlib>
 #include <new>
 #include <type_traits>
+
+#ifdef ANDROID_UTILS_CUSTOM_ALLOCATOR
 
 #include <android/log.h>
 

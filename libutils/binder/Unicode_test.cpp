@@ -26,6 +26,47 @@
 
 namespace android {
 
+// A buffer whose last element is next to an unreadable page, so a read or write
+// past the end faults.
+template <typename T>
+class TailGuardedBuffer {
+  public:
+    explicit TailGuardedBuffer(size_t count) : count_(count) {
+        // An array of T must keep every element aligned.
+        static_assert(sizeof(T) % alignof(T) == 0, "sizeof(T) must be a multiple of alignof(T)");
+        const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+        const size_t bytes = count * sizeof(T);
+        const size_t data_bytes = ((bytes + page - 1) / page) * page;
+        mapping_bytes_ = data_bytes + page;
+        mapping_ = static_cast<char*>(mmap(nullptr, mapping_bytes_, PROT_READ | PROT_WRITE,
+                                           MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+        LOG_ALWAYS_FATAL_IF(mapping_ == MAP_FAILED, "mmap of %zu bytes failed: %m", mapping_bytes_);
+        LOG_ALWAYS_FATAL_IF(mprotect(mapping_ + data_bytes, page, PROT_NONE) != 0,
+                            "mprotect of the guard page failed: %m");
+        // Both arguments are multiples of alignof(T), so data_ will be aligned.
+        data_ = reinterpret_cast<T*>(mapping_ + data_bytes - bytes);
+    }
+
+    ~TailGuardedBuffer() { munmap(mapping_, mapping_bytes_); }
+
+    // Nothing needs to copy or move one of these, and deleting the copy makes
+    // an accidental pass-by-value a compile error instead of a silent mmap.
+    TailGuardedBuffer(const TailGuardedBuffer&) = delete;
+    TailGuardedBuffer& operator=(const TailGuardedBuffer&) = delete;
+    TailGuardedBuffer(TailGuardedBuffer&&) = delete;
+    TailGuardedBuffer& operator=(TailGuardedBuffer&&) = delete;
+
+    T* data() const { return data_; }
+    T& operator[](size_t i) const { return data_[i]; }
+    size_t size() const { return count_; }
+
+  private:
+    T* data_;
+    char* mapping_;
+    size_t mapping_bytes_;
+    size_t count_;
+};
+
 class UnicodeTest : public testing::Test {
 protected:
     virtual void SetUp() {
@@ -36,23 +77,21 @@ protected:
 
     char16_t const * const kSearchString = u"I am a leaf on the wind.";
 
-    constexpr static size_t BUFSIZE = 64;       // large enough for all tests
-
     void TestUTF8toUTF16(std::initializer_list<uint8_t> input,
                          std::initializer_list<char16_t> expect,
                          const char* err_msg_length = "",
                          ssize_t expected_length = 0) {
         uint8_t empty_str[] = {};
-        char16_t output[BUFSIZE];
 
         const size_t inlen = input.size(), outlen = expect.size();
-        ASSERT_LT(outlen, BUFSIZE);
+        // mmap hands back zero-filled pages, so the buffer starts zeroed.
+        TailGuardedBuffer<char16_t> output(outlen + 1);
 
         const uint8_t *input_data = inlen ? std::data(input) : empty_str;
         ssize_t measured = utf8_to_utf16_length(input_data, inlen);
         EXPECT_EQ(expected_length ? : (ssize_t)outlen, measured) << err_msg_length;
 
-        utf8_to_utf16(input_data, inlen, output, outlen + 1);
+        utf8_to_utf16(input_data, inlen, output.data(), outlen + 1);
         for (size_t i = 0; i < outlen; i++) {
             EXPECT_EQ(std::data(expect)[i], output[i]);
         }
@@ -64,19 +103,20 @@ protected:
                          const char* err_msg_length = "",
                          ssize_t expected_length = 0) {
         char16_t empty_str[] = {};
-        char output[BUFSIZE];
 
         const size_t inlen = input.size(), outlen = expect.size();
-        ASSERT_LT(outlen, BUFSIZE);
+        TailGuardedBuffer<char> output(outlen + 1);
 
         const char16_t *input_data = inlen ? std::data(input) : empty_str;
         ssize_t measured = utf16_to_utf8_length(input_data, inlen);
         EXPECT_EQ(expected_length ? : (ssize_t)outlen, measured) << err_msg_length;
 
-        utf16_to_utf8(input_data, inlen, output, outlen + 1);
+        utf16_to_utf8(input_data, inlen, output.data(), outlen + 1);
         for (size_t i = 0; i < outlen; i++) {
             EXPECT_EQ(std::data(expect)[i], output[i]);
         }
+        // When inlen is zero (empty input), utf16_to_utf8() writes nothing, so
+        // in this case, the assertion checks mmap's zero.
         EXPECT_EQ(0, output[outlen]) << "should be null terminated";
     }
 };
@@ -113,6 +153,12 @@ TEST_F(UnicodeTest, UTF8toUTF16TruncatedUTF8) {
         { },                  // Conversion should still work but produce nothing
         "Truncated UTF-8 should return -1 to indicate invalid",
         -1);
+    TestUTF8toUTF16({0xF0, 0x90, 0x80},  // Truncated U+10000 (missing 1 byte)
+                    {}, "Truncated 4-byte UTF-8 should return -1 to indicate invalid", -1);
+    TestUTF8toUTF16({0xF0, 0x90},  // Truncated U+10000 (missing 2 bytes)
+                    {}, "Truncated 4-byte UTF-8 should return -1 to indicate invalid", -1);
+    TestUTF8toUTF16({0xF0},  // Truncated U+10000 (missing 3 bytes)
+                    {}, "Truncated 4-byte UTF-8 should return -1 to indicate invalid", -1);
 }
 
 TEST_F(UnicodeTest, UTF8toUTF16Normal) {
@@ -303,9 +349,20 @@ TEST_F(UnicodeTest, InvalidUtf8OverreadDetected) {
     // An utf8 char starting with \xc4 is two bytes long.
     // Add extra zeros so no extra memory is read in case the code doesn't
     // work as expected.
-    static char utf8[] = "\xc4\x00\x00\x00";
-    ASSERT_DEATH(utf8_to_utf16_length((uint8_t *) utf8, strlen(utf8),
-            true /* overreadIsFatal */), "" /* regex for ASSERT_DEATH */);
+    static char utf8_2b[] = "\xc4\x00\x00\x00";
+    ASSERT_DEATH(
+            utf8_to_utf16_length((uint8_t*)utf8_2b, strlen(utf8_2b), true /* overreadIsFatal */),
+            "" /* regex for ASSERT_DEATH */);
+
+    static char utf8_3b[] = "\xe2\x8c\x00\x00";
+    ASSERT_DEATH(
+            utf8_to_utf16_length((uint8_t*)utf8_3b, strlen(utf8_3b), true /* overreadIsFatal */),
+            "" /* regex for ASSERT_DEATH */);
+
+    static char utf8_4b[] = "\xf0\x90\x80\x00";
+    ASSERT_DEATH(
+            utf8_to_utf16_length((uint8_t*)utf8_4b, strlen(utf8_4b), true /* overreadIsFatal */),
+            "" /* regex for ASSERT_DEATH */);
 }
 
 }

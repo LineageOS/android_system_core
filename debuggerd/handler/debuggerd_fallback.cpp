@@ -28,6 +28,7 @@
 #include <mutex>
 
 #include <android-base/file.h>
+#include <android-base/thread_annotations.h>
 #include <android-base/unique_fd.h>
 #include <async_safe/log.h>
 #include <bionic/reserved_signals.h>
@@ -47,6 +48,26 @@ using android::base::unique_fd;
 
 extern "C" bool __linker_enable_fallback_allocator();
 extern "C" void __linker_disable_fallback_allocator();
+
+// Only allow one thread to perform a trace at a time.
+static std::mutex trace_mutex;
+
+// This is needed because Clang Thread Safety Analysis does not support std::recursive_mutex without
+// a wrapper
+class CAPABILITY("mutex") AnnotatedRecursiveMutex {
+ public:
+  void lock() ACQUIRE() { mtx.lock(); }
+  void unlock() RELEASE() { mtx.unlock(); }
+  std::recursive_mutex& get() { return mtx; }
+
+ private:
+  std::recursive_mutex mtx;
+};
+
+// Only allow one thread to handle a crash at a time (this can happen multiple times without
+// exit, since tombstones can be requested without a real crash happening.)
+static AnnotatedRecursiveMutex crash_mutex;
+static int lock_count GUARDED_BY(crash_mutex) = 0;
 
 // This file implements a fallback path for processes that do not allow the
 // normal fork and exec of crash_dump to handle crashes/unwinds.
@@ -115,7 +136,8 @@ static void debuggerd_fallback_trace(int output_fd, ucontext_t* ucontext) {
 static bool forward_output(int src_fd, int dst_fd, pid_t expected_tid) {
   // Make sure the thread actually got the signal.
   struct pollfd pfd = {
-    .fd = src_fd, .events = POLLIN,
+      .fd = src_fd,
+      .events = POLLIN,
   };
 
   // Wait for up to a second for output to start flowing.
@@ -171,7 +193,7 @@ static std::pair<pid_t, int> unpack_thread_fd(uint64_t value) {
   return std::make_pair(result.tid, result.fd);
 }
 
-static void trace_handler(siginfo_t* info, ucontext_t* ucontext) {
+static void trace_handler(siginfo_t* info, ucontext_t* ucontext) EXCLUDES(trace_mutex) {
   ScopedUseFallbackAllocator allocator;
   if (!allocator.enabled()) {
     return;
@@ -213,8 +235,6 @@ static void trace_handler(siginfo_t* info, ucontext_t* ucontext) {
     return;
   }
 
-  // Only allow one thread to perform a trace at a time.
-  static std::mutex trace_mutex;
   if (!trace_mutex.try_lock()) {
     async_safe_format_log(ANDROID_LOG_INFO, "libc", "trace lock failed");
     return;
@@ -296,7 +316,8 @@ static void trace_handler(siginfo_t* info, ucontext_t* ucontext) {
         if (post_wait != pack_thread_fd(-1, -1)) {
           auto [tid, fd] = unpack_thread_fd(post_wait);
           if (fd != -1) {
-            async_safe_format_log(ANDROID_LOG_ERROR, "libc", "closing fd %d for thread %d", fd, tid);
+            async_safe_format_log(ANDROID_LOG_ERROR, "libc", "closing fd %d for thread %d", fd,
+                                  tid);
             close(fd);
           }
         }
@@ -312,12 +333,9 @@ static void trace_handler(siginfo_t* info, ucontext_t* ucontext) {
   tombstoned_notify_completion(tombstone_socket.get());
 }
 
-static void crash_handler(siginfo_t* info, ucontext_t* ucontext, void* abort_message) {
-  // Only allow one thread to handle a crash at a time (this can happen multiple times without
-  // exit, since tombstones can be requested without a real crash happening.)
-  static std::recursive_mutex crash_mutex;
-  static int lock_count;
-
+static void crash_handler(siginfo_t* info, ucontext_t* ucontext,
+                          const debugger_process_info* process_info,
+                          const android_mallopt_fault_info_t* fault_info) EXCLUDES(crash_mutex) {
   crash_mutex.lock();
   if (lock_count++ > 0) {
     async_safe_format_log(ANDROID_LOG_ERROR, "libc", "recursed signal handler call, aborting");
@@ -339,8 +357,8 @@ static void crash_handler(siginfo_t* info, ucontext_t* ucontext, void* abort_mes
   {
     ScopedUseFallbackAllocator allocator;
     if (allocator.enabled()) {
-      engrave_tombstone_ucontext(output_fd.get(), proto_fd.get(),
-                                 reinterpret_cast<uintptr_t>(abort_message), info, ucontext);
+      engrave_tombstone_ucontext(output_fd.get(), proto_fd.get(), process_info, info, ucontext,
+                                 fault_info);
     }
   }
   if (tombstoned_connected) {
@@ -352,10 +370,12 @@ static void crash_handler(siginfo_t* info, ucontext_t* ucontext, void* abort_mes
 }
 
 extern "C" void debuggerd_fallback_handler(siginfo_t* info, ucontext_t* ucontext,
-                                           void* abort_message) {
+                                           const debugger_process_info* process_info,
+                                           const android_mallopt_fault_info_t* fault_info)
+    EXCLUDES(trace_mutex) {
   if (info->si_signo == BIONIC_SIGNAL_DEBUGGER && info->si_value.sival_ptr != nullptr) {
     return trace_handler(info, ucontext);
   } else {
-    return crash_handler(info, ucontext, abort_message);
+    return crash_handler(info, ucontext, process_info, fault_info);
   }
 }

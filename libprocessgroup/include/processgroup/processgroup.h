@@ -35,6 +35,13 @@ bool CgroupGetAttributePath(const std::string& attr_name, std::string* path);
 bool CgroupGetAttributePathForTask(const std::string& attr_name, pid_t tid, std::string* path);
 bool CgroupGetAttributePathForProcess(std::string_view attr_name, uid_t uid, pid_t pid,
                                       std::string &path);
+bool CgroupGetAttributePathForUser(std::string_view attr_name, uid_t uid, std::string& path);
+// Provides the path for an attribute in a specific cgroup, relative to the UID root.
+// This is intended for use with the dir fd returned from CgroupGetAttributePathFileDescriptor()
+// where callers will want to access cgroup files via openat(2).
+bool CgroupGetRelativeAttributePathForProcess(std::string_view attr_name, pid_t pid,
+                                              std::string& path);
+bool CgroupGetRelativeAttributePathForUser(std::string_view attr_name, std::string& path);
 
 bool SetTaskProfiles(pid_t tid, const std::vector<std::string>& profiles,
                      bool use_fd_cache = false);
@@ -50,6 +57,11 @@ bool SetTaskProfiles(pid_t tid, std::span<const std::string_view> profiles,
 bool SetProcessProfiles(uid_t uid, pid_t pid, std::span<const std::string_view> profiles);
 #endif
 
+// Open a dir file descriptor for this uid and store in a static variable for the calling process.
+// This must be called exactly once, and must be called before CgroupGetAttributePathFileDescriptor
+// is called to retrieve the file descriptor.
+void CgroupOpenAttributePathForUser(uid_t uid);
+int CgroupGetAttributePathFileDescriptor(void);
 
 #ifndef __ANDROID_VNDK__
 
@@ -78,12 +90,11 @@ int killProcessGroupOnce(uid_t uid, pid_t initialPid, int signal);
 bool sendSignalToProcessGroup(uid_t uid, pid_t initialPid, int signal);
 
 int createProcessGroup(uid_t uid, pid_t initialPid, bool memControl = false);
+int createProcessGroup(uid_t uid, uid_t actual_uid, pid_t initialPid, bool memControl = false);
 int createCGroupForCloneInto(uid_t uid, pid_t zygote_pid, uint64_t start_seq);
 
 // Set various properties of a process group. For these functions to work, the process group must
 // have been created by passing memControl=true to createProcessGroup.
-[[deprecated("Unsupported in memcg v2")]]
-bool setProcessGroupSwappiness(uid_t uid, pid_t initialPid, int swappiness);
 bool setProcessGroupSoftLimit(uid_t uid, pid_t initialPid, int64_t softLimitInBytes);
 bool setProcessGroupLimit(uid_t uid, pid_t initialPid, int64_t limitInBytes);
 
