@@ -29,25 +29,31 @@
 #include "storaged.pb.h"
 #include "uid_info.h"
 
-#define FRIEND_TEST(test_case_name, test_name) \
-friend class test_case_name##_##test_name##_Test
+#define FRIEND_TEST(test_case_name, test_name) friend class test_case_name##_##test_name##_Test
 
 using namespace std;
 using namespace storaged_proto;
 using namespace android;
 using namespace android::os::storaged;
 
-class uid_info : public UidInfo {
-public:
+class task_info : public ::android::os::storaged::TaskInfo {
+  public:
+    task_info() { io.resize(UID_STATS); }
+    bool parse_task_io_stats(string&& s);
+};
+
+class uid_info : public ::android::os::storaged::UidInfo {
+  public:
+    uid_info() { io.resize(UID_STATS); }
     bool parse_uid_io_stats(string&& s);
 };
 
 class io_usage {
-public:
+  public:
     io_usage() : bytes{{{0}}} {};
     uint64_t bytes[IO_TYPES][UID_STATS][CHARGER_STATS];
     bool is_zero() const;
-    io_usage& operator+= (const io_usage& stats) {
+    io_usage& operator+=(const io_usage& stats) {
         for (int i = 0; i < IO_TYPES; i++) {
             for (int j = 0; j < UID_STATS; j++) {
                 for (int k = 0; k < CHARGER_STATS; k++) {
@@ -77,7 +83,7 @@ struct uid_records {
 };
 
 class uid_monitor {
-private:
+  private:
     FRIEND_TEST(storaged_test, uid_monitor);
     FRIEND_TEST(storaged_test, load_uid_io_proto);
 
@@ -109,15 +115,14 @@ private:
     // MAX_UID_RECORDS_SIZE in size.
     void maybe_shrink_history_for_items(size_t nitems);
 
-public:
+  public:
     uid_monitor();
     // called by storaged main thread
     void init(charger_stat_t stat);
     // called by storaged -u
     unordered_map<uint32_t, uid_info> get_uid_io_stats();
     // called by dumpsys
-    map<uint64_t, uid_records> dump(
-        double hours, uint64_t threshold, bool force_report);
+    map<uint64_t, uid_records> dump(double hours, uint64_t threshold, bool force_report);
     // called by battery properties listener
     void set_charger_state(charger_stat_t stat);
     // called by storaged periodic_chore or dump with force_report
@@ -129,7 +134,7 @@ public:
 
     map<uint64_t, uid_records>& io_history() { return io_history_; }
 
-    static constexpr int MAX_UID_RECORDS_SIZE = 1000 * 48; // 1000 uids in 48 hours
+    static constexpr int MAX_UID_RECORDS_SIZE = 1000 * 48;  // 1000 uids in 48 hours
 };
 
 #endif /* _STORAGED_UID_MONITOR_H_ */

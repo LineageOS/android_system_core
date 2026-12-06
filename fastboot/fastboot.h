@@ -135,6 +135,7 @@ class FlashAllTool {
 class ZipImageSource final : public ImageSource {
   public:
     explicit ZipImageSource(ZipArchiveHandle zip) : zip_(zip) {}
+    ~ZipImageSource() override;
     bool ReadFile(const std::string& name, std::vector<char>* out) const override;
     unique_fd OpenFile(const std::string& name) const override;
 
@@ -170,6 +171,8 @@ std::unique_ptr<RebootTask> ParseRebootCommand(const FlashingPlan* fp,
                                                const std::vector<std::string>& parts);
 std::unique_ptr<WipeTask> ParseWipeCommand(const FlashingPlan* fp,
                                            const std::vector<std::string>& parts);
+std::unique_ptr<OemTask> ParseOemCommand(const FlashingPlan* fp,
+                                         const std::vector<std::string>& args);
 std::unique_ptr<Task> ParseFastbootInfoLine(const FlashingPlan* fp,
                                             const std::vector<std::string>& command);
 bool AddResizeTasks(const FlashingPlan* fp, std::vector<std::unique_ptr<Task>>& tasks);

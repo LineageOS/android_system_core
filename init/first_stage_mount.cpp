@@ -32,17 +32,15 @@
 #include <android-base/chrono_utils.h>
 #include <android-base/file.h>
 #include <android-base/logging.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <android/avf_cc_flags.h>
-#include <com_android_apex_flags.h>
 #include <fs_avb/fs_avb.h>
 #include <fs_mgr.h>
 #include <fs_mgr_dm_linear.h>
 #include <liblp/liblp.h>
 
-#include "block_dev_initializer.h"
 #include "devices.h"
+#include "first_stage_device_initializer.h"
 #include "result.h"
 #include "switch_root.h"
 #include "uevent.h"
@@ -52,7 +50,7 @@
 using android::base::ReadFileToString;
 using android::base::Result;
 using android::base::Split;
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::Timer;
 using android::fs_mgr::AvbHandle;
 using android::fs_mgr::AvbHandleStatus;
@@ -116,7 +114,7 @@ static bool IsMicrodroidStrictBoot() {
 }
 
 bool FirstStageMount::InitDevices() {
-    if (!block_dev_init_.InitBootDevicesFromPartUuid()) {
+    if (!first_stage_dev_init_.InitBootDevicesFromPartUuid()) {
         return false;
     }
 
@@ -133,7 +131,7 @@ bool FirstStageMount::InitDevices() {
 
     if (IsMicrodroid() && android::virtualization::IsOpenDiceChangesFlagEnabled()) {
         if (IsMicrodroidStrictBoot()) {
-            if (!block_dev_init_.InitPlatformDevice("open-dice0")) {
+            if (!first_stage_dev_init_.InitPlatformDevice("open-dice0")) {
                 return false;
             }
         }
@@ -147,9 +145,7 @@ bool FirstStageMount::InitDevices() {
         }
     }
 
-    if constexpr (com::android::apex::flags::mount_before_data()) {
-        block_dev_init_.InitLoopDevices();
-    }
+    first_stage_dev_init_.InitLoopDevices();
 
     return true;
 }
@@ -174,13 +170,13 @@ void FirstStageMount::GetSuperDeviceName(std::set<std::string>* devices) {
 // Found partitions will then be removed from it for the subsequent member
 // function to check which devices are NOT created.
 bool FirstStageMount::InitRequiredDevices(std::set<std::string> devices) {
-    if (!block_dev_init_.InitDeviceMapper()) {
+    if (!first_stage_dev_init_.InitDeviceMapper()) {
         return false;
     }
     if (devices.empty()) {
         return true;
     }
-    return block_dev_init_.InitDevices(std::move(devices));
+    return first_stage_dev_init_.InitDevices(std::move(devices));
 }
 
 bool FirstStageMount::MountPartition(const Fstab::iterator& begin, bool erase_same_mounts,
@@ -198,7 +194,7 @@ bool FirstStageMount::MountPartition(const Fstab::iterator& begin, bool erase_sa
         if (!fs_mgr_update_logical_partition(&(*begin))) {
             return false;
         }
-        if (!block_dev_init_.InitDmDevice(begin->blk_device)) {
+        if (!first_stage_dev_init_.InitDmDevice(begin->blk_device)) {
             return false;
         }
     }
@@ -253,7 +249,7 @@ void FirstStageMount::PreloadAvbKeys() {
             struct dirent* de;
             while ((de = readdir(dir.get()))) {
                 if (de->d_type != DT_REG) continue;
-                std::string full_path = StringPrintf("%s/%s", avb_key_dir, de->d_name);
+                std::string full_path = StrCat(avb_key_dir, "/", de->d_name);
                 key_paths.emplace_back(std::move(full_path));
             }
             std::sort(key_paths.begin(), key_paths.end());
@@ -534,7 +530,7 @@ bool FirstStageMount::SetUpDmVerity(FstabEntry* fstab_entry) {
             // The exact block device name (fstab_rec->blk_device) is changed to
             // "/dev/block/dm-XX". Needs to create it because ueventd isn't started in init
             // first stage.
-            return block_dev_init_.InitDmDevice(fstab_entry->blk_device);
+            return first_stage_dev_init_.InitDmDevice(fstab_entry->blk_device);
         default:
             return false;
     }

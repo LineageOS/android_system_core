@@ -107,16 +107,15 @@ class TcpTest : public ::testing::Test {
 
     // Writes |message| to |transport_|, returns true on success.
     bool Write(const std::string& message) {
-        return transport_->Write(message.data(), message.length()) ==
-               static_cast<ssize_t>(message.length());
+        auto result = transport_->Write(message.data(), message.length());
+        return result.ok() && *result == message.length();
     }
 
     // Reads from |transport_|, returns true if it matches |message|.
     bool Read(const std::string& message) {
         std::string buffer(message.length(), '\0');
-        return transport_->Read(&buffer[0], buffer.length()) ==
-                       static_cast<ssize_t>(message.length()) &&
-               buffer == message;
+        auto result = transport_->Read(&buffer[0], buffer.length());
+        return result.ok() && *result == message.length() && buffer == message;
     }
 
     // Use a raw SocketMock* here because we pass ownership to the Transport object, but we still
@@ -199,7 +198,7 @@ TEST_F(TcpTest, TestReadLengthFailure) {
     mock_->AddReceiveFailure();
 
     char buffer[16];
-    EXPECT_EQ(-1, transport_->Read(buffer, sizeof(buffer)));
+    EXPECT_FALSE(transport_->Read(buffer, sizeof(buffer)).ok());
 }
 
 TEST_F(TcpTest, TestReadDataFailure) {
@@ -207,21 +206,21 @@ TEST_F(TcpTest, TestReadDataFailure) {
     mock_->AddReceiveFailure();
 
     char buffer[16];
-    EXPECT_EQ(-1, transport_->Read(buffer, sizeof(buffer)));
+    EXPECT_FALSE(transport_->Read(buffer, sizeof(buffer)).ok());
 }
 
 TEST_F(TcpTest, TestWriteFailure) {
     mock_->ExpectSendFailure(std::string{0, 0, 0, 0, 0, 0, 0, 3} + "foo");
 
-    EXPECT_EQ(-1, transport_->Write("foo", 3));
+    EXPECT_FALSE(transport_->Write("foo", 3).ok());
 }
 
 TEST_F(TcpTest, TestTransportClose) {
-    EXPECT_EQ(0, transport_->Close());
+    transport_->Close();
 
-    // After closing, Transport Read()/Write() should return -1 without actually attempting any
-    // network operations.
+    // After closing, Transport Read()/Write() should return an error without actually attempting
+    // any network operations.
     char buffer[16];
-    EXPECT_EQ(-1, transport_->Read(buffer, sizeof(buffer)));
-    EXPECT_EQ(-1, transport_->Write("foo", 3));
+    EXPECT_FALSE(transport_->Read(buffer, sizeof(buffer)).ok());
+    EXPECT_FALSE(transport_->Write("foo", 3).ok());
 }

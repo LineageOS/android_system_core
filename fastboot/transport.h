@@ -17,6 +17,9 @@
 #pragma once
 
 #include <android-base/macros.h>
+#include <android-base/result.h>
+
+using android::base::Result;
 
 // General interface to allow the fastboot protocol to be used over different
 // types of transports.
@@ -26,21 +29,21 @@ class Transport {
     virtual ~Transport() = default;
 
     // Reads |len| bytes into |data|. Returns the number of bytes actually
-    // read or -1 on error.
-    virtual ssize_t Read(void* data, size_t len) = 0;
+    // read or an error.
+    virtual Result<size_t> Read(void* data, size_t len) = 0;
 
     // Writes |len| bytes from |data|. Returns the number of bytes actually
-    // written or -1 on error.
-    virtual ssize_t Write(const void* data, size_t len) = 0;
+    // written or an error.
+    virtual Result<size_t> Write(const void* data, size_t len) = 0;
 
-    // Closes the underlying transport. Returns 0 on success.
-    virtual int Close() = 0;
+    // Closes the underlying transport.
+    virtual void Close() = 0;
 
-    virtual int Reset() = 0;
+    virtual void Reset() = 0;
 
     // Blocks until the transport disconnects. Transports that don't support
-    // this will return immediately. Returns 0 on success.
-    virtual int WaitForDisconnect() { return 0; }
+    // this will return immediately.
+    virtual Result<void> WaitForDisconnect() { return {}; }
 
   private:
     DISALLOW_COPY_AND_ASSIGN(Transport);

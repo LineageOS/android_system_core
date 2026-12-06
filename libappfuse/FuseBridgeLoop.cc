@@ -132,7 +132,7 @@ class FuseBridgeEntry {
     friend class BridgeEpollController;
 
     FuseBridgeState ReadFromProxy() {
-        switch (buffer_.response.ReadOrAgain(proxy_fd_)) {
+        switch (buffer_.response.ReadOrAgain(proxy_fd_.get())) {
             case ResultOrAgain::kSuccess:
                 break;
             case ResultOrAgain::kFailure:
@@ -141,7 +141,7 @@ class FuseBridgeEntry {
                 return FuseBridgeState::kWaitToReadProxy;
         }
 
-        if (!buffer_.response.Write(device_fd_)) {
+        if (!buffer_.response.Write(device_fd_.get())) {
             LogResponseError("Failed to write a reply from proxy to device", buffer_.response);
             return FuseBridgeState::kClosing;
         }
@@ -175,7 +175,7 @@ class FuseBridgeEntry {
 
     FuseBridgeState ReadFromDevice(FuseBridgeLoopCallback* callback) {
         LOG(VERBOSE) << "ReadFromDevice";
-        if (!buffer_.request.Read(device_fd_)) {
+        if (!buffer_.request.Read(device_fd_.get())) {
             return FuseBridgeState::kClosing;
         }
 
@@ -211,7 +211,7 @@ class FuseBridgeEntry {
                 break;
         }
 
-        if (!buffer_.response.Write(device_fd_)) {
+        if (!buffer_.response.Write(device_fd_.get())) {
             LogResponseError("Failed to write a response to device", buffer_.response);
             return FuseBridgeState::kClosing;
         }
@@ -224,7 +224,7 @@ class FuseBridgeEntry {
     }
 
     FuseBridgeState WriteToProxy() {
-        switch (buffer_.request.WriteOrAgain(proxy_fd_)) {
+        switch (buffer_.request.WriteOrAgain(proxy_fd_.get())) {
             case ResultOrAgain::kSuccess:
                 return FuseBridgeState::kWaitToReadEither;
             case ResultOrAgain::kFailure:
@@ -300,11 +300,11 @@ class BridgeEpollController : private EpollController {
         GetObservedEvents(bridge->state_, &device_events, &proxy_events);
         bool result = true;
         if (op != EPOLL_CTL_MOD || last_device_events != device_events) {
-            result &= EpollController::InvokeControl(op, bridge->device_fd_, device_events,
+            result &= EpollController::InvokeControl(op, bridge->device_fd_.get(), device_events,
                                                      &bridge->last_device_events_);
         }
         if (op != EPOLL_CTL_MOD || last_proxy_events != proxy_events) {
-            result &= EpollController::InvokeControl(op, bridge->proxy_fd_, proxy_events,
+            result &= EpollController::InvokeControl(op, bridge->proxy_fd_.get(), proxy_events,
                                                      &bridge->last_proxy_events_);
         }
         return result;

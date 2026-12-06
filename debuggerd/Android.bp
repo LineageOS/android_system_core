@@ -17,6 +17,7 @@ cc_defaults {
         "-fno-finite-loops",
         "-DANDROID_DEBUGGABLE=0",
         "-DANDROID_DISABLE_TLS_FOR_LINKER=1",
+        "-Wthread-safety",
     ] + select(release_flag("RELEASE_DEPRECATE_RUNTIME_APEX"), {
         true: ["-DRELEASE_DEPRECATE_RUNTIME_APEX"],
         default: [],
@@ -53,7 +54,10 @@ cc_library_shared {
         "util.cpp",
     ],
 
-    header_libs: ["libdebuggerd_common_headers"],
+    header_libs: [
+        "libdebuggerd_common_headers",
+        "bionic_libc_platform_headers",
+    ],
 
     static_libs: [
         "libasync_safe",
@@ -83,7 +87,10 @@ cc_library_static {
         "util.cpp",
     ],
 
-    header_libs: ["libdebuggerd_common_headers"],
+    header_libs: [
+        "libdebuggerd_common_headers",
+        "bionic_libc_platform_headers",
+    ],
 
     whole_static_libs: [
         "libasync_safe",
@@ -252,14 +259,9 @@ cc_library_static {
         "libdebuggerd/backtrace.cpp",
         "libdebuggerd/gwp_asan.cpp",
         "libdebuggerd/open_files_list.cpp",
-        "libdebuggerd/scudo.cpp",
         "libdebuggerd/tombstone.cpp",
         "libdebuggerd/tombstone_proto.cpp",
         "libdebuggerd/utility.cpp",
-    ],
-
-    cflags: [
-        "-DUSE_SCUDO",
     ],
 
     local_include_dirs: ["libdebuggerd/include"],
@@ -273,7 +275,6 @@ cc_library_static {
         "bionic_libc_platform_headers",
         "gwp_asan_headers",
         "liblog_headers",
-        "scudo_headers",
     ],
 
     static_libs: [
@@ -289,7 +290,6 @@ cc_library_static {
         "libtombstone_proto",
         "libprocinfo",
         "libprotobuf-cpp-lite-notls-for-linker",
-        "libscudo",
     ],
 
     target: {
@@ -327,11 +327,6 @@ cc_library_static {
     product_variables: {
         debuggable: {
             cflags: ["-DROOT_POSSIBLE"],
-        },
-
-        malloc_low_memory: {
-            cflags: ["-UUSE_SCUDO"],
-            exclude_static_libs: ["libscudo"],
         },
     },
     apex_available: [
@@ -378,6 +373,7 @@ cc_test {
         "libdebuggerd/test/log_fake.cpp",
         "libdebuggerd/test/mte_stack_record_test.cpp",
         "libdebuggerd/test/open_files_list_test.cpp",
+        "libdebuggerd/test/tombstone_proto_test.cpp",
         "libdebuggerd/test/tombstone_proto_to_text_test.cpp",
     ],
 

@@ -91,10 +91,6 @@ on early-init
     exec_start apexd-bootstrap
     perform_apex_config
 
-    # These must already exist by the time boringssl_self_test32 / boringssl_self_test64 run.
-    mkdir /dev/boringssl 0755 root root
-    mkdir /dev/boringssl/selftest 0755 root root
-
     # create sys dirctory
     mkdir /dev/sys 0755 system system
     mkdir /dev/sys/fs 0755 system system
@@ -522,36 +518,6 @@ on init
     chmod 0770 /mnt/vm
     mkdir /mnt/vm/early 0770 system system
 
-# Run boringssl self test for each ABI.  Any failures trigger reboot to firmware.
-import /system/etc/init/hw/init.boringssl.${ro.zygote}.rc
-
-service boringssl_self_test32 /system/bin/boringssl_self_test32
-    reboot_on_failure reboot,boringssl-self-check-failed
-    stdio_to_kmsg
-    # Explicitly specify that boringssl_self_test32 doesn't require any capabilities
-    capabilities
-    user nobody
-
-service boringssl_self_test64 /system/bin/boringssl_self_test64
-    reboot_on_failure reboot,boringssl-self-check-failed
-    stdio_to_kmsg
-    # Explicitly specify that boringssl_self_test64 doesn't require any capabilities
-    capabilities
-    user nobody
-
-service boringssl_self_test_apex32 /apex/com.android.conscrypt/bin/boringssl_self_test32
-    reboot_on_failure reboot,boringssl-self-check-failed
-    stdio_to_kmsg
-    # Explicitly specify that boringssl_self_test_apex32 doesn't require any capabilities
-    capabilities
-    user nobody
-
-service boringssl_self_test_apex64 /apex/com.android.conscrypt/bin/boringssl_self_test64
-    reboot_on_failure reboot,boringssl-self-check-failed
-    stdio_to_kmsg
-    # Explicitly specify that boringssl_self_test_apex64 doesn't require any capabilities
-    capabilities
-    user nobody
 
 # Healthd can trigger a full boot from charger mode by signaling this
 # property when the power button is held.
@@ -966,6 +932,7 @@ on post-fs-data
     mkdir /data/system/dropbox 0700 system system
     mkdir /data/system/heapdump 0700 system system
     mkdir /data/system/users 0775 system system
+    mkdir /data/system/wallpapers 0775 system system
     # Mkdir and set SELinux security contexts for shutdown-checkpoints.
     # TODO(b/270286197): remove these after couple releases.
     mkdir /data/system/shutdown-checkpoints 0755 system system
@@ -1136,12 +1103,20 @@ on zygote-start
     wait_for_prop odsign.verification.done 1
     start statsd
     start zygote
+
+on zygote-start && property:ro.zygote=zygote64_32
     start zygote_secondary
 
 on boot && property:ro.config.low_ram=true
     # Tweak background writeout
     write /proc/sys/vm/dirty_expire_centisecs 200
     write /proc/sys/vm/dirty_background_ratio  5
+
+on boot && property:ro.config.ram_based_swap=true
+    # True for the vast majority of Android devices that we don't
+    # need read-ahead for RAM-based swap volumes. Still, making it opt-in to
+    # prevent trouble in some rare device out there using disk swap.
+    write /proc/sys/vm/page-cluster 0
 
 on property:sys.boot_completed=1 && property:ro.config.batteryless=true
     # Flush data and checkpoint more aggressively to prepare sudden power cuts

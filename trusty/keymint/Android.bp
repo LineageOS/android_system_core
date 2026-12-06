@@ -40,7 +40,7 @@ rust_binary {
     defaults: ["android.hardware.security.keymint-service.rust.trusty.default"],
     init_rc: ["android.hardware.security.keymint-service.rust.trusty.rc"],
     vintf_fragments: ["android.hardware.security.keymint-service.rust.trusty.xml"],
-    required: ["android.hardware.hardware_keystore_V5.xml"],
+    required: ["android.hardware.hardware_keystore.xml"],
     rustlibs: [
         "libkmr_hal",
         "libtrusty-rs",
@@ -60,7 +60,6 @@ rust_binary {
     ],
     vendor: true,
     defaults: ["android.hardware.security.keymint-service.rust.trusty.default"],
-    init_rc: ["android.hardware.security.keymint-service.trusty_tee.nonsecure.rc"],
     features: ["nonsecure"],
     rustlibs: [
         "libkmr_hal",
@@ -77,6 +76,10 @@ rust_binary {
 // - have the vendor apex package the vintf fragment
 rust_binary {
     name: "android.hardware.security.keymint-service.trusty_system_vm",
+    init_rc: select(soong_config_variable("trusty_system_vm", "keymint_with_trusted_hal"), {
+        true: ["android.hardware.security.keymint-service.rust.security_vm.rc"],
+        default: [],
+    }),
     system_ext_specific: true,
     defaults: ["android.hardware.security.keymint-service.rust.trusty.default"],
     features: select((

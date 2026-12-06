@@ -98,9 +98,15 @@ class CAPABILITY("mutex") Mutex {
         SHARED = 1
     };
 
+    enum class Protocol {
+        PRIO_NONE = 0,
+        PRIO_INHERIT = 1
+    };
+
     Mutex();
     explicit Mutex(const char* name);
     explicit Mutex(int type, const char* name = nullptr);
+    explicit Mutex(Protocol protocol, int type, const char* name = nullptr);
     ~Mutex();
 
     // lock or unlock the mutex
@@ -165,15 +171,24 @@ inline Mutex::Mutex() {
 inline Mutex::Mutex(__attribute__((unused)) const char* name) {
     pthread_mutex_init(&mMutex, nullptr);
 }
-inline Mutex::Mutex(int type, __attribute__((unused)) const char* name) {
-    if (type == SHARED) {
+inline Mutex::Mutex(int type, const char* name)
+    : Mutex(Protocol::PRIO_NONE, type, name) {
+}
+inline Mutex::Mutex(Protocol protocol, int type, __attribute__((unused)) const char* name) {
+    if (type == PRIVATE && protocol == Protocol::PRIO_NONE) {
+        pthread_mutex_init(&mMutex, nullptr);
+    } else {
         pthread_mutexattr_t attr;
         pthread_mutexattr_init(&attr);
-        pthread_mutexattr_setpshared(&attr, PTHREAD_PROCESS_SHARED);
+        if (type == SHARED) {
+            pthread_mutexattr_setpshared(&attr, PTHREAD_PROCESS_SHARED);
+        }
+        if (protocol == Protocol::PRIO_INHERIT) {
+            // Ignore return value; Priority Inheritance is set on a best-effort basis.
+            pthread_mutexattr_setprotocol(&attr, PTHREAD_PRIO_INHERIT);
+        }
         pthread_mutex_init(&mMutex, &attr);
         pthread_mutexattr_destroy(&attr);
-    } else {
-        pthread_mutex_init(&mMutex, nullptr);
     }
 }
 inline Mutex::~Mutex() {
@@ -198,6 +213,10 @@ inline status_t Mutex::timedLock(nsecs_t timeoutNs) {
     return -pthread_mutex_timedlock(&mMutex, &ts);
 }
 #endif
+
+#else // defined(_WIN32)
+
+inline Mutex::Mutex(Protocol /*protocol*/, int type, const char* name) : Mutex(type, name) {}
 
 #endif // !defined(_WIN32)
 

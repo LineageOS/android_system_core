@@ -1,5 +1,5 @@
 /*
- *  Copyright 2025 Google, Inc
+ *  Copyright 2026 Google, Inc
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -26,3 +26,6 @@ bool CgroupGetAttributePathForProcessRustBridge(rust::Str attr_name, uint32_t ui
 bool SetProcessProfilesRustBridge(uid_t uid, pid_t pid, rust::Slice<const rust::Str> profiles);
 bool SetTaskProfilesRustBridge(int32_t tid, rust::Slice<const rust::Str> profiles,
                                bool use_fd_cache);
+bool CgroupGetRelativeAttributePathForProcessRustBridge(rust::Str attr_name, int32_t pid,
+                                                        rust::String& path);
+bool CgroupGetRelativeAttributePathForUserRustBridge(rust::Str attr_name, rust::String& path);

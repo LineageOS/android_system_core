@@ -20,7 +20,7 @@
 
 #include <fs_avb/fs_avb.h>
 #include <fstab/fstab.h>
-#include "block_dev_initializer.h"
+#include "first_stage_device_initializer.h"
 #include "result.h"
 
 namespace android {
@@ -72,7 +72,7 @@ class FirstStageMount {
     // The super path is only set after InitDevices, and is invalid before.
     std::string super_path_;
     std::string super_partition_name_;
-    BlockDevInitializer block_dev_init_;
+    FirstStageDeviceInitializer first_stage_dev_init_;
     // Reads all AVB keys before chroot into /system, as they might be used
     // later when mounting other partitions, e.g., /vendor and /product.
     std::map<std::string, std::vector<std::string>> preload_avb_key_blobs_;

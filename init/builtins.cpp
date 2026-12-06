@@ -44,8 +44,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <cctype>
 #include <map>
 #include <memory>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 
 #include <android-base/chrono_utils.h>
 #include <android-base/file.h>
@@ -53,7 +58,6 @@
 #include <android-base/parsedouble.h>
 #include <android-base/parseint.h>
 #include <android-base/properties.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <android-base/unique_fd.h>
 #include <bootloader_message/bootloader_message.h>
@@ -77,6 +81,7 @@
 #include "fscrypt_init_extensions.h"
 #include "init.h"
 #include "mount_namespace.h"
+#include "ota_utils.h"
 #include "parser.h"
 #include "property_service.h"
 #include "reboot.h"
@@ -95,7 +100,7 @@ using android::base::ResultError;
 using android::base::SetProperty;
 using android::base::Split;
 using android::base::StartsWith;
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::unique_fd;
 using android::fs_mgr::Fstab;
 using android::fs_mgr::ReadFstabFromFile;
@@ -147,7 +152,31 @@ inline ErrorIgnoreEnoent ErrnoErrorIgnoreEnoent() {
 static constexpr int kTpmClearedStatus = 1;
 static constexpr std::chrono::nanoseconds kCommandRetryTimeout = 5s;
 
+static std::string GetRebootReasonFromOptions(const std::vector<std::string>& options) {
+    std::string reboot_reason;
+    for (const auto& option : options) {
+        if (StartsWith(option, "--reason=")) {
+            if (!reboot_reason.empty()) {
+                reboot_reason += ",";
+            }
+            reboot_reason += option.substr(strlen("--reason="));
+        }
+    }
+    return reboot_reason;
+}
+
 static Result<void> reboot_into_recovery(const std::vector<std::string>& options) {
+    if (AttemptingToBootNewSlot()) {
+        LOG(ERROR) << "Encountered boot failure in unverified update, skipping recovery";
+
+        std::string reboot_reason = "reboot,unverified_ota";
+        if (std::string reason = GetRebootReasonFromOptions(options); !reason.empty()) {
+            reboot_reason += "," + reason;
+        }
+        trigger_shutdown(reboot_reason);
+        return {};
+    }
+
     LOG(ERROR) << "Rebooting into recovery";
     std::string err;
     if (!IsMicrodroid() && !write_bootloader_message(options, &err)) {
@@ -172,7 +201,7 @@ static Result<void> do_class_start(const BuiltinArguments& args) {
     // They must  be started individually.
     for (const auto& service : ServiceList::GetInstance()) {
         if (service->classnames().count(args[1])) {
-            if (auto result = service->StartIfNotDisabled(); !result.ok()) {
+            if (auto result = service->StartIfNotDisabled(); !result.has_value()) {
                 LOG(ERROR) << "Could not start service '" << service->name()
                            << "' as part of class '" << args[1] << "': " << result.error();
             }
@@ -224,7 +253,7 @@ static Result<void> do_class_restart(const BuiltinArguments& args) {
 }
 
 static Result<void> do_domainname(const BuiltinArguments& args) {
-    if (auto result = WriteFile("/proc/sys/kernel/domainname", args[1]); !result.ok()) {
+    if (auto result = WriteFile("/proc/sys/kernel/domainname", args[1]); !result.has_value()) {
         return Error() << "Unable to write to /proc/sys/kernel/domainname: " << result.error();
     }
     return {};
@@ -234,7 +263,7 @@ static Result<void> do_enable(const BuiltinArguments& args) {
     Service* svc = ServiceList::GetInstance().FindService(args[1]);
     if (!svc) return Error() << "Could not find service";
 
-    if (auto result = svc->Enable(); !result.ok()) {
+    if (auto result = svc->Enable(); !result.has_value()) {
         return Error() << "Could not enable service: " << result.error();
     }
 
@@ -243,10 +272,10 @@ static Result<void> do_enable(const BuiltinArguments& args) {
 
 static Result<void> do_exec(const BuiltinArguments& args) {
     auto service = Service::MakeTemporaryOneshotService(args.args);
-    if (!service.ok()) {
+    if (!service.has_value()) {
         return Error() << "Could not create exec service: " << service.error();
     }
-    if (auto result = (*service)->ExecStart(); !result.ok()) {
+    if (auto result = (*service)->ExecStart(); !result.has_value()) {
         return Error() << "Could not start exec service: " << result.error();
     }
 
@@ -256,10 +285,10 @@ static Result<void> do_exec(const BuiltinArguments& args) {
 
 static Result<void> do_exec_background(const BuiltinArguments& args) {
     auto service = Service::MakeTemporaryOneshotService(args.args);
-    if (!service.ok()) {
+    if (!service.has_value()) {
         return Error() << "Could not create exec background service: " << service.error();
     }
-    if (auto result = (*service)->Start(); !result.ok()) {
+    if (auto result = (*service)->Start(); !result.has_value()) {
         return Error() << "Could not start exec background service: " << result.error();
     }
 
@@ -273,7 +302,7 @@ static Result<void> do_exec_start(const BuiltinArguments& args) {
         return Error() << "Service not found";
     }
 
-    if (auto result = service->ExecStart(); !result.ok()) {
+    if (auto result = service->ExecStart(); !result.has_value()) {
         return Error() << "Could not start exec service: " << result.error();
     }
 
@@ -289,7 +318,7 @@ static Result<void> do_export(const BuiltinArguments& args) {
 
 static Result<void> do_load_exports(const BuiltinArguments& args) {
     auto file_contents = ReadFile(args[1]);
-    if (!file_contents.ok()) {
+    if (!file_contents.has_value()) {
         return Error() << "Could not read input file '" << args[1]
                        << "': " << file_contents.error();
     }
@@ -320,7 +349,7 @@ static Result<void> do_load_exports(const BuiltinArguments& args) {
 }
 
 static Result<void> do_hostname(const BuiltinArguments& args) {
-    if (auto result = WriteFile("/proc/sys/kernel/hostname", args[1]); !result.ok()) {
+    if (auto result = WriteFile("/proc/sys/kernel/hostname", args[1]); !result.has_value()) {
         return Error() << "Unable to write to /proc/sys/kernel/hostname: " << result.error();
     }
     return {};
@@ -378,7 +407,7 @@ static Result<void> do_interface_restart(const BuiltinArguments& args) {
 static Result<void> do_interface_start(const BuiltinArguments& args) {
     Service* svc = ServiceList::GetInstance().FindInterface(args[1]);
     if (!svc) return Error() << "interface " << args[1] << " not found";
-    if (auto result = svc->Start(); !result.ok()) {
+    if (auto result = svc->Start(); !result.has_value()) {
         return Error() << "Could not start interface: " << result.error();
     }
     return {};
@@ -442,7 +471,7 @@ static Result<void> make_dir_with_options(const MkdirOptions& options) {
 // mkdir <path> [mode] [owner] [group] [<option> ...]
 static Result<void> do_mkdir(const BuiltinArguments& args) {
     auto options = ParseMkdir(args.args);
-    if (!options.ok()) return options.error();
+    if (!options.has_value()) return options.error();
     return make_dir_with_options(*options);
 }
 
@@ -616,7 +645,7 @@ static Result<void> queue_fs_event(int code) {
  */
 static Result<void> do_mount_all(const BuiltinArguments& args) {
     auto mount_all = ParseMountAll(args.args);
-    if (!mount_all.ok()) return mount_all.error();
+    if (!mount_all.has_value()) return mount_all.error();
 
     const char* prop_post_fix = "default";
     bool queue_event = true;
@@ -652,7 +681,7 @@ static Result<void> do_mount_all(const BuiltinArguments& args) {
         /* queue_fs_event will queue event based on mount_fstab return code
          * and return processed return code*/
         auto queue_fs_result = queue_fs_event(mount_fstab_result);
-        if (!queue_fs_result.ok()) {
+        if (!queue_fs_result.has_value()) {
             return Error() << "queue_fs_event() failed: " << queue_fs_result.error();
         }
     }
@@ -663,7 +692,7 @@ static Result<void> do_mount_all(const BuiltinArguments& args) {
 /* umount_all [ <fstab> ] */
 static Result<void> do_umount_all(const BuiltinArguments& args) {
     auto umount_all = ParseUmountAll(args.args);
-    if (!umount_all.ok()) return umount_all.error();
+    if (!umount_all.has_value()) return umount_all.error();
 
     Fstab fstab;
     if (umount_all->empty()) {
@@ -685,7 +714,7 @@ static Result<void> do_umount_all(const BuiltinArguments& args) {
 /* swapon_all [ <fstab> ] */
 static Result<void> do_swapon_all(const BuiltinArguments& args) {
     auto swapon_all = ParseSwaponAll(args.args);
-    if (!swapon_all.ok()) return swapon_all.error();
+    if (!swapon_all.has_value()) return swapon_all.error();
 
     Fstab fstab;
     if (swapon_all->empty()) {
@@ -721,7 +750,7 @@ static Result<void> do_setprop(const BuiltinArguments& args) {
 
 static Result<void> do_setrlimit(const BuiltinArguments& args) {
     auto rlimit = ParseRlimit(args.args);
-    if (!rlimit.ok()) return rlimit.error();
+    if (!rlimit.has_value()) return rlimit.error();
 
     if (setrlimit(rlimit->first, &rlimit->second) == -1) {
         return ErrnoError() << "setrlimit failed";
@@ -733,7 +762,7 @@ static Result<void> do_start(const BuiltinArguments& args) {
     Service* svc = ServiceList::GetInstance().FindService(args[1]);
     if (!svc) return Error() << "service " << args[1] << " not found";
     errno = 0;
-    if (auto result = svc->Start(); !result.ok()) {
+    if (auto result = svc->Start(); !result.has_value()) {
         return ErrorIgnoreEnoent() << "Could not start service: " << result.error();
     }
     return {};
@@ -859,7 +888,7 @@ static Result<void> do_verity_update_state(const BuiltinArguments& args) {
 }
 
 static Result<void> do_write(const BuiltinArguments& args) {
-    if (auto result = WriteFile(args[1], args[2]); !result.ok()) {
+    if (auto result = WriteFile(args[1], args[2]); !result.has_value()) {
         return ErrorIgnoreEnoent()
                << "Unable to write to file '" << args[1] << "': " << result.error();
     }
@@ -917,7 +946,7 @@ static Result<void> do_readahead(const BuiltinArguments& args) {
         }
         android::base::Timer t;
         if (S_ISREG(sb.st_mode)) {
-            if (auto result = readahead_file(args[1], readfully); !result.ok()) {
+            if (auto result = readahead_file(args[1], readfully); !result.has_value()) {
                 LOG(WARNING) << "Unable to readahead '" << args[1] << "': " << result.error();
                 _exit(EXIT_FAILURE);
             }
@@ -934,7 +963,7 @@ static Result<void> do_readahead(const BuiltinArguments& args) {
                  ftsent = fts_read(fts.get())) {
                 if (ftsent->fts_info & FTS_F) {
                     const std::string filename = ftsent->fts_accpath;
-                    if (auto result = readahead_file(filename, readfully); !result.ok()) {
+                    if (auto result = readahead_file(filename, readfully); !result.has_value()) {
                         LOG(WARNING)
                             << "Unable to readahead '" << filename << "': " << result.error();
                     }
@@ -951,10 +980,10 @@ static Result<void> do_readahead(const BuiltinArguments& args) {
 
 static Result<void> do_copy(const BuiltinArguments& args) {
     auto file_contents = ReadFile(args[1]);
-    if (!file_contents.ok()) {
+    if (!file_contents.has_value()) {
         return Error() << "Could not read input file '" << args[1] << "': " << file_contents.error();
     }
-    if (auto result = WriteFile(args[2], *file_contents); !result.ok()) {
+    if (auto result = WriteFile(args[2], *file_contents); !result.has_value()) {
         return Error() << "Could not write to output file '" << args[2] << "': " << result.error();
     }
 
@@ -969,7 +998,7 @@ static Result<void> do_copy_per_line(const BuiltinArguments& args) {
     auto lines = Split(file_contents, "\n");
     for (const auto& line : lines) {
         auto result = WriteFile(args[2], line);
-        if (!result.ok()) {
+        if (!result.has_value()) {
             LOG(VERBOSE) << "Could not write to output file '" << args[2] << "' with '" << line
                          << "' : " << result.error();
         }
@@ -980,7 +1009,7 @@ static Result<void> do_copy_per_line(const BuiltinArguments& args) {
 
 static Result<void> do_chown(const BuiltinArguments& args) {
     auto uid = DecodeUid(args[1]);
-    if (!uid.ok()) {
+    if (!uid.has_value()) {
         return Error() << "Unable to decode UID for '" << args[1] << "': " << uid.error();
     }
 
@@ -990,7 +1019,7 @@ static Result<void> do_chown(const BuiltinArguments& args) {
 
     if (args.size() == 4) {
         gid = DecodeUid(args[2]);
-        if (!gid.ok()) {
+        if (!gid.has_value()) {
             return Error() << "Unable to decode GID for '" << args[2] << "': " << gid.error();
         }
     }
@@ -1025,7 +1054,7 @@ static Result<void> do_chmod(const BuiltinArguments& args) {
 
 static Result<void> do_restorecon(const BuiltinArguments& args) {
     auto restorecon_info = ParseRestorecon(args.args);
-    if (!restorecon_info.ok()) {
+    if (!restorecon_info.has_value()) {
         return restorecon_info.error();
     }
 
@@ -1049,23 +1078,25 @@ static Result<void> do_restorecon_recursive(const BuiltinArguments& args) {
 }
 
 static Result<void> do_loglevel(const BuiltinArguments& args) {
-    // TODO: support names instead/as well?
-    int log_level = -1;
-    android::base::ParseInt(args[1], &log_level);
-    android::base::LogSeverity severity;
-    switch (log_level) {
-        case 7: severity = android::base::DEBUG; break;
-        case 6: severity = android::base::INFO; break;
-        case 5:
-        case 4: severity = android::base::WARNING; break;
-        case 3: severity = android::base::ERROR; break;
-        case 2:
-        case 1:
-        case 0: severity = android::base::FATAL; break;
-        default:
-            return Error() << "invalid log level " << log_level;
+    // clang-format off
+    [[clang::no_destroy]] static const std::unordered_map<std::string_view,
+        android::base::LogSeverity> log_levels = {
+            {"7", android::base::DEBUG},   {"debug",   android::base::DEBUG},
+            {"6", android::base::INFO},    {"info",    android::base::INFO},
+            {"5", android::base::WARNING}, {"warning", android::base::WARNING},
+            {"4", android::base::WARNING}, {"warn",    android::base::WARNING},
+            {"3", android::base::ERROR},   {"error",   android::base::ERROR},
+            {"2", android::base::FATAL},   {"fatal",   android::base::FATAL},
+            {"1", android::base::FATAL},
+            {"0", android::base::FATAL}
+        };
+    // clang-format on
+
+    const auto it = log_levels.find(args[1]);
+    if (it == log_levels.end()) {
+        return Error() << "invalid log level " << args[1];
     }
-    android::base::SetMinimumLogSeverity(severity);
+    android::base::SetMinimumLogSeverity(it->second);
     return {};
 }
 
@@ -1133,15 +1164,15 @@ static bool IsDeviceDesktop() {
 static Result<void> ExecWithFunctionOnFailure(const std::vector<std::string>& args,
                                               std::function<void(const std::string&)> function) {
     auto service = Service::MakeTemporaryOneshotService(args);
-    if (!service.ok()) {
+    if (!service.has_value()) {
         function("MakeTemporaryOneshotService failed: " + service.error().message());
     }
     (*service)->AddReapCallback([function](const siginfo_t& siginfo) {
         if (siginfo.si_code != CLD_EXITED || siginfo.si_status != 0) {
-            function(StringPrintf("Exec service failed, status %d", siginfo.si_status));
+            function(StrCat("Exec service failed, status ", std::to_string(siginfo.si_status)));
         }
     });
-    if (auto result = (*service)->ExecStart(); !result.ok()) {
+    if (auto result = (*service)->ExecStart(); !result.has_value()) {
         function("ExecStart failed: " + result.error().message());
     }
     ServiceList::GetInstance().AddService(std::move(*service));
@@ -1165,7 +1196,7 @@ static Result<void> ExecVdcRebootOnFailure(const std::string& vdc_arg) {
             // automatically.
             LOG(ERROR) << message << ": Rebooting into recovery, reason: " << reboot_reason;
             if (auto result = reboot_into_recovery({wipe_option, "--reason="s + reboot_reason});
-                !result.ok()) {
+                !result.has_value()) {
                 LOG(FATAL) << "Could not reboot into recovery: " << result.error();
             }
         } else {
@@ -1238,7 +1269,7 @@ static void create_apex_data_dirs() {
         auto path = "/data/misc/apexdata/" + name;
         auto options = MkdirOptions{path, 0771, AID_ROOT, AID_SYSTEM, FscryptAction::kNone, "ref"};
         auto result = make_dir_with_options(options);
-        if (!result.ok()) {
+        if (!result.has_value()) {
             LOG(ERROR) << result.error();
         }
     }
@@ -1258,10 +1289,10 @@ static Result<void> do_perform_apex_config(const BuiltinArguments& args) {
     // We don't want to parse the same apexes twice in the same mount namespace.
     [[clang::no_destroy]] static std::map<MountNamespace, bool> apex_parsed;
     if (!std::exchange(apex_parsed[current_mnt_ns], true)) {
-        if (auto st = ParseRcScriptsFromAllApexes(current_mnt_ns == NS_DEFAULT); !st.ok()) {
+        if (auto st = ParseRcScriptsFromAllApexes(current_mnt_ns == NS_DEFAULT); !st.has_value()) {
             LOG(ERROR) << st.error();
         }
-        if (auto st = GenerateLinkerConfiguration(); !st.ok()) {
+        if (auto st = GenerateLinkerConfiguration(); !st.has_value()) {
             LOG(ERROR) << st.error();
         }
 
@@ -1278,10 +1309,10 @@ static Result<void> do_perform_apex_config(const BuiltinArguments& args) {
 }
 
 static Result<void> do_enter_default_mount_ns(const BuiltinArguments& args) {
-    if (auto result = SwitchToMountNamespaceIfNeeded(NS_DEFAULT); !result.ok()) {
+    if (auto result = SwitchToMountNamespaceIfNeeded(NS_DEFAULT); !result.has_value()) {
         return result.error();
     }
-    if (auto result = MountLinkerConfigForDefaultNamespace(); !result.ok()) {
+    if (auto result = MountLinkerConfigForDefaultNamespace(); !result.has_value()) {
         return result.error();
     }
     LOG(INFO) << "Switched to default mount namespace";

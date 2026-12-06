@@ -1,10 +1,6 @@
 package {
+    default_team: "trendy_team_android_kernel",
     default_applicable_licenses: ["Android-Apache-2.0"],
-}
-
-cc_defaults {
-    name: "libprocessgroup_defaults",
-    cpp_std: "gnu++23",
 }
 
 cc_library_headers {
@@ -29,7 +25,7 @@ cc_library_headers {
         "//apex_available:platform",
         "//apex_available:anyapex",
     ],
-    min_sdk_version: "29",
+    min_sdk_version: "30",
 }
 
 cc_library {
@@ -64,20 +60,13 @@ cc_library {
     export_header_lib_headers: [
         "libprocessgroup_headers",
     ],
-    defaults: ["libprocessgroup_defaults"],
     apex_available: [
         "//apex_available:platform",
         "//apex_available:anyapex",
     ],
-    min_sdk_version: "29",
-    target: {
-        android_x86: {
-            version_script: "libprocessgroup.32bit.map",
-        },
-        android_arm: {
-            version_script: "libprocessgroup.32bit.map",
-        },
-        linux_glibc_x86: {
+    min_sdk_version: "30",
+    multilib: {
+        lib32: {
             version_script: "libprocessgroup.32bit.map",
         },
     },
@@ -87,7 +76,6 @@ cc_library {
 cc_test {
     name: "task_profiles_test",
     host_supported: true,
-    defaults: ["libprocessgroup_defaults"],
     srcs: [
         "task_profiles_test.cpp",
     ],
@@ -145,7 +133,6 @@ cc_library {
     apex_available: [],
     ////////////////////////////////////////////////////////////////////////////////////////////////
 
-    defaults: ["libprocessgroup_defaults"],
     export_include_dirs: ["include_platform"],
     srcs: [
         "processgroup_platform.cpp",

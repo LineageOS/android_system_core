@@ -326,15 +326,15 @@ class UdpTest : public ::testing::Test {
 
     // Writes |message| to |transport_|, returns true on success.
     bool Write(const std::string& message) {
-        return transport_->Write(message.data(), message.length()) ==
-                static_cast<ssize_t>(message.length());
+        auto result = transport_->Write(message.data(), message.length());
+        return result.ok() && *result == message.length();
     }
 
     // Reads from |transport_|, returns true if it matches |message|.
     bool Read(const std::string& message) {
         std::string buffer(message.length(), '\0');
-        return transport_->Read(&buffer[0], buffer.length()) ==
-                static_cast<ssize_t>(message.length()) && buffer == message;
+        auto result = transport_->Read(&buffer[0], buffer.length());
+        return result.ok() && *result == message.length() && buffer == message;
     }
 
   protected:
@@ -486,13 +486,13 @@ TEST_F(UdpTest, ContinuationTimeoutRecovery) {
     EXPECT_TRUE(Read("foobar"));
 }
 
-// Tests read overflow returns -1 to indicate the failure.
+// Tests read overflow returns an error to indicate the failure.
 TEST_F(UdpTest, MultipleReadPacket) {
     mock_socket_->ExpectSend(FastbootPacket(1));
     mock_socket_->AddReceive(FastbootPacket(1, "foobarbaz"));
 
     char buffer[3];
-    EXPECT_EQ(-1, transport_->Read(buffer, 3));
+    EXPECT_FALSE(transport_->Read(buffer, 3).ok());
 }
 
 // Tests that packets arriving out-of-order are ignored.
@@ -522,10 +522,10 @@ TEST_F(UdpTest, ErrorResponse) {
     EXPECT_FALSE(Write("foo"));
 }
 
-// Tests that attempting to use a closed transport returns -1 without making any socket calls.
+// Tests that attempting to use a closed transport returns an error without making any socket calls.
 TEST_F(UdpTest, CloseTransport) {
     char buffer[32];
-    EXPECT_EQ(0, transport_->Close());
-    EXPECT_EQ(-1, transport_->Write("foo", 3));
-    EXPECT_EQ(-1, transport_->Read(buffer, sizeof(buffer)));
+    transport_->Close();
+    EXPECT_FALSE(transport_->Write("foo", 3).ok());
+    EXPECT_FALSE(transport_->Read(buffer, sizeof(buffer)).ok());
 }

@@ -19,17 +19,17 @@
 namespace android {
 namespace init {
 
-ColdbootRunnerThreadPool::ColdbootRunnerThreadPool(
-        unsigned int num_threads, const std::vector<Uevent>& uevent_queue,
-        const std::vector<std::shared_ptr<UeventHandler>>& uevent_handlers,
-        bool enable_parallel_restorecon, const std::vector<std::string>& restorecon_queue)
+ColdbootRunner::ColdbootRunner(unsigned int num_threads, const std::vector<Uevent>& uevent_queue,
+                               const std::vector<std::shared_ptr<UeventHandler>>& uevent_handlers,
+                               bool enable_parallel_restorecon,
+                               const std::vector<std::string>& restorecon_queue)
     : uevent_queue_(uevent_queue),
       uevent_handlers_(uevent_handlers),
       enable_parallel_restorecon_(enable_parallel_restorecon),
       restorecon_queue_(restorecon_queue),
       thread_pool_(num_threads) {}
 
-void ColdbootRunnerThreadPool::StartInBackground() {
+void ColdbootRunner::StartInBackground() {
     for (const auto& uevent_handler : uevent_handlers_) {
         for (const auto& uevent : uevent_queue_) {
             uevent_handler->EnqueueUevent(uevent, thread_pool_);
@@ -43,7 +43,7 @@ void ColdbootRunnerThreadPool::StartInBackground() {
     }
 }
 
-void ColdbootRunnerThreadPool::Wait() {
+void ColdbootRunner::Wait() {
     thread_pool_.Wait();
 }
 

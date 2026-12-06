@@ -310,8 +310,7 @@ runs the service.
   which must be equal or greater than 0.
 
 `memcg.swappiness <value>`
-> Sets the child's memory.swappiness to the specified value (only if memcg is mounted),
-  which must be equal or greater than 0.
+> (This action has been removed and is a no-op.)
 
 `namespace <pid|mnt>`
 > Enter a new PID or mount namespace when forking the service.
@@ -368,7 +367,8 @@ runs the service.
   If not specified and no transition is defined in policy, defaults to the init context.
 
 `setenv <name> <value>`
-> Set the environment variable _name_ to _value_ in the launched process.
+> Set the environment variable _name_ to _value_ in the launched process. Properties are expanded
+  within _value_.
 
 `shared_kallsyms`
 > If set, init will behave as if the service specified "file /proc/kallsyms r",
@@ -524,9 +524,11 @@ built-in triggers defined in init.cpp.
 
    1. `early-init` - The first in the sequence, triggered after cgroups has been configured
       but before ueventd's coldboot is complete.
-   2. `init` - Triggered after coldboot is complete.
-   3. `charger` - Triggered if `ro.bootmode == "charger"`.
-   4. `late-init` - Triggered if `ro.bootmode != "charger"`, or via healthd triggering a boot
+   2. `post-early-init` - Triggered after `early-init`. Generally used to wait for background
+      services started during `early-init` that must finish before entering the `init` phase.
+   3. `init` - Triggered after coldboot and `post-early-init` is complete.
+   4. `charger` - Triggered if `ro.bootmode == "charger"`.
+   5. `late-init` - Triggered if `ro.bootmode != "charger"`, or via healthd triggering a boot
       from charging mode.
 
 Remaining triggers are configured in `init.rc` and are not built-in. The default sequence for
@@ -679,11 +681,13 @@ provides the `aidl_lazy_test_1` interface.
   This is included in the default init.rc.
 
 `loglevel <level>`
-> Sets init's log level to the integer level, from 7 (all logging) to 0
-  (fatal logging only). The numeric values correspond to the kernel log
-  levels, but this command does not affect the kernel log level. Use the
-  `write` command to write to `/proc/sys/kernel/printk` to change that.
-  Properties are expanded within _level_.
+> Sets init's log level to the specified value. _level_ accepts
+  exact lowercase strings or integers: `debug` (7), `info` (6),
+  `warning`/`warn` (5, 4), `error` (3), or `fatal` (2, 1, 0). The numeric values
+  correspond to the kernel log levels, but this command does not affect the
+  kernel log level. Use the `write` command to write to
+  `/proc/sys/kernel/printk` to change that. Properties are expanded within
+  _level_.
 
 `mark_post_data`
 > (This action is deprecated and no-op.)

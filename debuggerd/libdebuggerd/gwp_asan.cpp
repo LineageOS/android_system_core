@@ -134,7 +134,7 @@ void GwpAsanCrashData::AddCauseProtos(Tombstone* tombstone,
       memory_error->set_type(MemoryError_Type_BUFFER_UNDERFLOW);
       break;
     default:
-      memory_error->set_type(MemoryError_Type_UNKNOWN);
+      memory_error->set_type(MemoryError_Type_NONE);
       break;
   }
 

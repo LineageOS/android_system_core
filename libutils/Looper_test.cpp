@@ -176,7 +176,7 @@ TEST_F(LooperTest, PollOnce_WhenZeroTimeoutAndNoRegisteredFDs_ImmediatelyReturns
 
 TEST_F(LooperTest, PollOnce_WhenZeroTimeoutAndNoSignalledFDs_ImmediatelyReturns) {
     Pipe pipe;
-    StubCallbackHandler handler(true);
+    StubCallbackHandler handler(LooperCallback::CALLBACK_CONTINUE);
 
     handler.setCallback(mLooper, pipe.receiveFd, Looper::EVENT_INPUT);
 
@@ -194,7 +194,7 @@ TEST_F(LooperTest, PollOnce_WhenZeroTimeoutAndNoSignalledFDs_ImmediatelyReturns)
 
 TEST_F(LooperTest, PollOnce_WhenZeroTimeoutAndSignalledFD_ImmediatelyInvokesCallbackAndReturns) {
     Pipe pipe;
-    StubCallbackHandler handler(true);
+    StubCallbackHandler handler(LooperCallback::CALLBACK_CONTINUE);
 
     ASSERT_EQ(OK, pipe.writeSignal());
     handler.setCallback(mLooper, pipe.receiveFd, Looper::EVENT_INPUT);
@@ -217,7 +217,7 @@ TEST_F(LooperTest, PollOnce_WhenZeroTimeoutAndSignalledFD_ImmediatelyInvokesCall
 
 TEST_F(LooperTest, PollOnce_WhenNonZeroTimeoutAndNoSignalledFDs_WaitsForTimeoutAndReturns) {
     Pipe pipe;
-    StubCallbackHandler handler(true);
+    StubCallbackHandler handler(LooperCallback::CALLBACK_CONTINUE);
 
     handler.setCallback(mLooper, pipe.receiveFd, Looper::EVENT_INPUT);
 
@@ -235,7 +235,7 @@ TEST_F(LooperTest, PollOnce_WhenNonZeroTimeoutAndNoSignalledFDs_WaitsForTimeoutA
 
 TEST_F(LooperTest, PollOnce_WhenNonZeroTimeoutAndSignalledFDBeforeWaiting_ImmediatelyInvokesCallbackAndReturns) {
     Pipe pipe;
-    StubCallbackHandler handler(true);
+    StubCallbackHandler handler(LooperCallback::CALLBACK_CONTINUE);
 
     pipe.writeSignal();
     handler.setCallback(mLooper, pipe.receiveFd, Looper::EVENT_INPUT);
@@ -260,7 +260,7 @@ TEST_F(LooperTest, PollOnce_WhenNonZeroTimeoutAndSignalledFDBeforeWaiting_Immedi
 
 TEST_F(LooperTest, PollOnce_WhenNonZeroTimeoutAndSignalledFDWhileWaiting_PromptlyInvokesCallbackAndReturns) {
     Pipe pipe;
-    StubCallbackHandler handler(true);
+    StubCallbackHandler handler(LooperCallback::CALLBACK_CONTINUE);
     sp<DelayedWriteSignal> delayedWriteSignal = new DelayedWriteSignal(100, & pipe);
 
     handler.setCallback(mLooper, pipe.receiveFd, Looper::EVENT_INPUT);
@@ -286,7 +286,7 @@ TEST_F(LooperTest, PollOnce_WhenNonZeroTimeoutAndSignalledFDWhileWaiting_Promptl
 
 TEST_F(LooperTest, PollOnce_WhenCallbackAddedThenRemoved_CallbackShouldNotBeInvoked) {
     Pipe pipe;
-    StubCallbackHandler handler(true);
+    StubCallbackHandler handler(LooperCallback::CALLBACK_CONTINUE);
 
     handler.setCallback(mLooper, pipe.receiveFd, Looper::EVENT_INPUT);
     pipe.writeSignal(); // would cause FD to be considered signalled
@@ -306,9 +306,9 @@ TEST_F(LooperTest, PollOnce_WhenCallbackAddedThenRemoved_CallbackShouldNotBeInvo
             << "callback should not be invoked";
 }
 
-TEST_F(LooperTest, PollOnce_WhenCallbackReturnsFalse_CallbackShouldNotBeInvokedAgainLater) {
+TEST_F(LooperTest, PollOnce_WhenCallbackReturnsRemove_CallbackShouldNotBeInvokedAgainLater) {
     Pipe pipe;
-    StubCallbackHandler handler(false);
+    StubCallbackHandler handler(LooperCallback::CALLBACK_REMOVE);
 
     handler.setCallback(mLooper, pipe.receiveFd, Looper::EVENT_INPUT);
 
@@ -414,8 +414,8 @@ TEST_F(LooperTest, getFdStateDebug_WhenFdIsInRequests_ReturnsTrue) {
     Pipe pipe;
     const int fd = pipe.receiveFd;
     constexpr int expectedIdent{Looper::POLL_CALLBACK};
-    sp<LooperCallback> expectedCallback =
-            sp<LooperCallbackStub>::make([]() constexpr -> int { return 0; });
+    sp<LooperCallback> expectedCallback = sp<LooperCallbackStub>::make(
+            []() constexpr -> int { return LooperCallback::CALLBACK_REMOVE; });
     void* expectedData = this;
 
     EXPECT_EQ(1, mLooper->addFd(fd, expectedIdent, Looper::EVENT_INPUT, expectedCallback,
@@ -455,7 +455,7 @@ TEST_F(LooperTest, RemoveFd_WhenCallbackNotAdded_ReturnsZero) {
 
 TEST_F(LooperTest, RemoveFd_WhenCallbackAddedThenRemovedTwice_ReturnsOnceFirstTimeAndReturnsZeroSecondTime) {
     Pipe pipe;
-    StubCallbackHandler handler(false);
+    StubCallbackHandler handler(LooperCallback::CALLBACK_REMOVE);
     handler.setCallback(mLooper, pipe.receiveFd, Looper::EVENT_INPUT);
 
     // First time.
@@ -473,8 +473,8 @@ TEST_F(LooperTest, RemoveFd_WhenCallbackAddedThenRemovedTwice_ReturnsOnceFirstTi
 
 TEST_F(LooperTest, PollOnce_WhenCallbackAddedTwice_OnlySecondCallbackShouldBeInvoked) {
     Pipe pipe;
-    StubCallbackHandler handler1(true);
-    StubCallbackHandler handler2(true);
+    StubCallbackHandler handler1(LooperCallback::CALLBACK_CONTINUE);
+    StubCallbackHandler handler2(LooperCallback::CALLBACK_CONTINUE);
 
     handler1.setCallback(mLooper, pipe.receiveFd, Looper::EVENT_INPUT);
     handler2.setCallback(mLooper, pipe.receiveFd, Looper::EVENT_INPUT); // replace it
@@ -776,7 +776,7 @@ TEST_F(LooperTest, ThreeCallbacksSignalInOnePoll) {
     sp<LooperEventCallback> looperCallback =
             sp<LooperEventCallback>::make([&](int /*fd*/, int /*events*/) {
                 callbackCount++;
-                return 1;
+                return LooperCallback::CALLBACK_CONTINUE;
             });
     mLooper->addFd(pipe1.receiveFd, 0, Looper::EVENT_INPUT, looperCallback, nullptr);
     mLooper->addFd(pipe2.receiveFd, 0, Looper::EVENT_INPUT, looperCallback, nullptr);
@@ -812,7 +812,7 @@ TEST_F(LooperTest, PollOnce_RemovePendingFdInCallback) {
                 callbackCount++;
                 mLooper->removeFd(pipe1.receiveFd);
                 mLooper->removeFd(pipe2.receiveFd);
-                return 1;
+                return LooperCallback::CALLBACK_CONTINUE;
             });
 
     mLooper->addFd(pipe1.receiveFd, 0, Looper::EVENT_INPUT, looperCallback, nullptr);
@@ -843,7 +843,7 @@ TEST_F(LooperTest, PollOnce_RemoveMultiplePendingFdsInCallback) {
                 mLooper->removeFd(pipe1.receiveFd);
                 mLooper->removeFd(pipe2.receiveFd);
                 mLooper->removeFd(pipe3.receiveFd);
-                return 1;
+                return LooperCallback::CALLBACK_CONTINUE;
             });
 
     mLooper->addFd(pipe1.receiveFd, 0, Looper::EVENT_INPUT, looperCallback, nullptr);
@@ -856,6 +856,41 @@ TEST_F(LooperTest, PollOnce_RemoveMultiplePendingFdsInCallback) {
 
     mLooper->pollOnce(-1);
     ASSERT_EQ(1u, callbackCount);
+}
+
+/**
+ * Verifies that the file descriptor callback mechanism is level-triggered.
+ * When a callback partially reads data from an FD, it should be called again on the next poll
+ * cycle if it returns LooperCallback::CALLBACK_CONTINUE (to keep registered) and there is still
+ * unread data left.
+ */
+TEST_F(LooperTest, PollOnce_WhenFdRemainsReadable_CallbackTriggersAgain) {
+    Pipe pipe;
+    size_t callbackCount = 0;
+
+    sp<LooperCallback> looperCallback =
+            sp<LooperEventCallback>::make([&](int /*fd*/, int /*events*/) {
+                callbackCount++;
+                pipe.readSignal();
+                return LooperCallback::CALLBACK_CONTINUE;
+            });
+
+    mLooper->addFd(pipe.receiveFd, 0, Looper::EVENT_INPUT, looperCallback, nullptr);
+
+    // Write two bytes of data to the pipe.
+    ASSERT_EQ(OK, pipe.writeSignal());
+    ASSERT_EQ(OK, pipe.writeSignal());
+
+    // First poll will trigger the callback, which reads one byte and leaves one byte unread.
+    int result = mLooper->pollOnce(0);
+    EXPECT_EQ(Looper::POLL_CALLBACK, result);
+    EXPECT_EQ(1u, callbackCount);
+
+    // Because the epoll is level-triggered, the remaining unread byte will cause
+    // the callback to trigger again on the next poll cycle.
+    result = mLooper->pollOnce(0);
+    EXPECT_EQ(Looper::POLL_CALLBACK, result);
+    EXPECT_EQ(2u, callbackCount);
 }
 
 // A utility class that allows for pipes to be added and removed from the looper, and polls the
@@ -897,10 +932,10 @@ class ThreadedLooperUtil {
             auto removeCallback = [this, id, readFd](int fd, int events) {
                 EXPECT_EQ(readFd, fd) << "Received callback for incorrect fd.";
                 if ((events & Looper::EVENT_HANGUP) == 0) {
-                    return 1;  // Not a hangup, keep the callback.
+                    return LooperCallback::CALLBACK_CONTINUE;  // Not a hangup, keep the callback.
                 }
                 removePipe(id);
-                return 0;  // Remove the callback.
+                return LooperCallback::CALLBACK_REMOVE;  // Remove the callback.
             };
 
             mLooper->addFd(readFd, 0, Looper::EVENT_INPUT,

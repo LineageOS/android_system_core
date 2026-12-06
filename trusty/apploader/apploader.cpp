@@ -43,24 +43,28 @@ using std::string;
 constexpr const char kTrustyDefaultDeviceName[] = "/dev/trusty-ipc-dev0";
 
 static const char* dev_name = kTrustyDefaultDeviceName;
+static const char* unload_uuid = nullptr;
 
-static const char* _sopts = "hD:";
+static const char* _sopts = "hD:u:";
 static const struct option _lopts[] = {
         {"help", no_argument, 0, 'h'},
         {"dev", required_argument, 0, 'D'},
+        {"unload", required_argument, 0, 'u'},
         {0, 0, 0, 0},
 };
 
 static const char* usage =
-        "Usage: %s [options] package-file\n"
+        "Usage: %s [options] <package-file>\n"
+        "       %s [options] -u <uuid>\n"
         "\n"
         "options:\n"
         "  -h, --help            prints this message and exit\n"
         "  -D, --dev name        Trusty device name\n"
+        "  -u, --unload UUID     unloads an application with given UUID\n"
         "\n";
 
 static void print_usage_and_exit(const char* prog, int code) {
-    fprintf(stderr, usage, prog);
+    fprintf(stderr, usage, prog, prog);
     exit(code);
 }
 
@@ -83,10 +87,25 @@ static void parse_options(int argc, char** argv) {
                 dev_name = strdup(optarg);
                 break;
 
+            case 'u':
+                unload_uuid = strdup(optarg);
+                break;
+
             default:
                 print_usage_and_exit(argv[0], EXIT_FAILURE);
         }
     }
+}
+
+static int connect_apploader() {
+    int fd = tipc_connect(dev_name, APPLOADER_PORT);
+    if (fd < 0) {
+        LOG(ERROR) << "Failed to connect to Trusty app loader: " << strerror(-fd);
+        // print this to stderr too to avoid silently exiting when run as non-root
+        fprintf(stderr, "Failed to connect to Trusty app loader: %s\n", strerror(-fd));
+    }
+
+    return fd;
 }
 
 static unique_fd read_file(const char* file_name, off64_t* out_file_size) {
@@ -184,7 +203,7 @@ static ssize_t send_load_message(int tipc_fd, int package_fd, off64_t package_si
     return tipc_send(tipc_fd, tx, 2, &shm, 1);
 }
 
-static ssize_t read_response(int tipc_fd) {
+static ssize_t read_response(int tipc_fd, uint32_t expected_cmd) {
     struct apploader_resp resp;
     ssize_t rc = read(tipc_fd, &resp, sizeof(resp));
     if (rc < 0) {
@@ -197,7 +216,7 @@ static ssize_t read_response(int tipc_fd) {
         return -EIO;
     }
 
-    if (resp.hdr.cmd != (APPLOADER_CMD_LOAD_APPLICATION | APPLOADER_RESP_BIT)) {
+    if (resp.hdr.cmd != (expected_cmd | APPLOADER_RESP_BIT)) {
         LOG(ERROR) << "Invalid command in response: " << resp.hdr.cmd;
         return -EINVAL;
     }
@@ -235,12 +254,52 @@ static ssize_t read_response(int tipc_fd) {
         case APPLOADER_ERR_NOT_ENCRYPTED:
             LOG(ERROR) << "Error: unmet application encryption requirement";
             break;
+        case APPLOADER_ERR_NOT_FOUND:
+            LOG(ERROR) << "Error: application not found";
+            break;
+        case APPLOADER_ERR_TIMED_OUT:
+            LOG(ERROR) << "Error: request timed out";
+            break;
         default:
             LOG(ERROR) << "Unrecognized error: " << resp.error;
             break;
     }
 
     return static_cast<ssize_t>(resp.error);
+}
+
+static ssize_t send_unload_message(int tipc_fd, const char* uuid) {
+    struct apploader_header hdr = {
+            .cmd = APPLOADER_CMD_UNLOAD_APPLICATION,
+    };
+    struct apploader_unload_app_req req = {};
+    strncpy(req.app_uuid, uuid, sizeof(req.app_uuid) - 1);
+    req.app_uuid[sizeof(req.app_uuid) - 1] = '\0';
+
+    struct iovec tx[2] = {{&hdr, sizeof(hdr)}, {&req, sizeof(req)}};
+    return tipc_send(tipc_fd, tx, 2, nullptr, 0);
+}
+
+static ssize_t unload_app(const char* uuid) {
+    ssize_t rc = 0;
+    int tipc_fd = -1;
+
+    tipc_fd = connect_apploader();
+    if (tipc_fd < 0) {
+        return tipc_fd;
+    }
+
+    rc = send_unload_message(tipc_fd, uuid);
+    if (rc < 0) {
+        LOG(ERROR) << "Failed to send unload message: " << rc;
+        goto err_send;
+    }
+
+    rc = read_response(tipc_fd, APPLOADER_CMD_UNLOAD_APPLICATION);
+
+err_send:
+    tipc_close(tipc_fd);
+    return rc;
 }
 
 static ssize_t send_app_package(const char* package_file_name) {
@@ -254,11 +313,8 @@ static ssize_t send_app_package(const char* package_file_name) {
         goto err_read_file;
     }
 
-    tipc_fd = tipc_connect(dev_name, APPLOADER_PORT);
+    tipc_fd = connect_apploader();
     if (tipc_fd < 0) {
-        LOG(ERROR) << "Failed to connect to Trusty app loader: " << strerror(-tipc_fd);
-        // print this to stderr too to avoid silently exiting when run as non-root
-        fprintf(stderr, "Failed to connect to Trusty app loader: %s\n", strerror(-tipc_fd));
         rc = tipc_fd;
         goto err_tipc_connect;
     }
@@ -269,7 +325,7 @@ static ssize_t send_app_package(const char* package_file_name) {
         goto err_send;
     }
 
-    rc = read_response(tipc_fd);
+    rc = read_response(tipc_fd, APPLOADER_CMD_LOAD_APPLICATION);
 
 err_send:
     tipc_close(tipc_fd);
@@ -280,6 +336,15 @@ err_read_file:
 
 int main(int argc, char** argv) {
     parse_options(argc, argv);
+
+    if (unload_uuid) {
+        if (optind != argc) {
+            print_usage_and_exit(argv[0], EXIT_FAILURE);
+        }
+        int rc = unload_app(unload_uuid);
+        return rc == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+
     if (optind + 1 != argc) {
         print_usage_and_exit(argv[0], EXIT_FAILURE);
     }

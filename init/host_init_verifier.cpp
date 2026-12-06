@@ -63,7 +63,7 @@ using android::properties::PropertyInfoEntry;
 
 // NOTE: Keep this in sync with the order used by init.cpp LoadBootScripts()
 [[clang::no_destroy]] static const std::vector<std::string> partition_search_order =
-        std::vector<std::string>({"system", "system_ext", "odm", "vendor", "product"});
+        std::vector<std::string>({"system", "system_ext", "vendor", "odm", "product"});
 
 static std::vector<std::pair<std::string, int>> GetVendorPasswd(const std::string& passwd_file) {
     std::string passwd;
@@ -152,7 +152,7 @@ Tests init script(s) for correctness.
 
 Generic options:
   -p FILE                     Search this passwd file for users and groups.
-  --property_contexts=FILE    Use this file for property_contexts.
+  --property-contexts=FILE    Use this file for property_contexts.
 
 Single script mode options:
   [init rc file]              Positional argument; test this init script.
@@ -271,13 +271,13 @@ int main(int argc, char** argv) {
     }
 
     auto interface_inheritance_hierarchy_map = ReadInterfaceInheritanceHierarchy();
-    if (!interface_inheritance_hierarchy_map.ok()) {
+    if (!interface_inheritance_hierarchy_map.has_value()) {
         LOG(ERROR) << interface_inheritance_hierarchy_map.error();
         return EXIT_FAILURE;
     }
     SetKnownInterfaces(*interface_inheritance_hierarchy_map);
 
-    if (auto result = InitializeHostPropertyInfoArea(property_infos); !result.ok()) {
+    if (auto result = InitializeHostPropertyInfoArea(property_infos); !result.has_value()) {
         LOG(ERROR) << result.error();
         return EXIT_FAILURE;
     }
@@ -325,7 +325,7 @@ int main(int argc, char** argv) {
     for (const auto& service : sl) {
         if (const auto& result = CheckInterfaceInheritanceHierarchy(
                     service->interfaces(), *interface_inheritance_hierarchy_map);
-            !result.ok()) {
+            !result.has_value()) {
             LOG(ERROR) << service->filename() << ": invalid interface in service '"
                        << service->name() << "': " << result.error();
             return EXIT_FAILURE;

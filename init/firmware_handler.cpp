@@ -159,12 +159,12 @@ std::string FirmwareHandler::GetFirmwarePath(const Uevent& uevent) const {
 
             auto result = RunExternalHandler(external_handler.handler_path, external_handler.uid,
                                              external_handler.gid, envs_map);
-            if (!result.ok() && NeedsRerunExternalHandler()) {
+            if (!result.has_value() && NeedsRerunExternalHandler()) {
                 auto res = RunExternalHandler(external_handler.handler_path, external_handler.uid,
                                               external_handler.gid, envs_map);
                 result = std::move(res);
             }
-            if (!result.ok()) {
+            if (!result.has_value()) {
                 LOG(ERROR) << "Using default firmware; External firmware handler failed: "
                            << result.error();
                 return uevent.firmware;

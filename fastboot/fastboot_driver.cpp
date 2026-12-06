@@ -273,8 +273,15 @@ RetCode FastBootDriver::Download(sparse_file* s, bool use_crc, std::string* resp
         return data->self->SparseWriteCallback(data->tpbuf, cbuf, len);
     };
 
-    if (sparse_file_callback(s, true, use_crc, cb, &cb_priv) < 0) {
-        error_ = "Error reading sparse file";
+    int err = sparse_file_callback(s, true, use_crc, cb, &cb_priv);
+    if (err < 0) {
+        if (error_.empty()) {
+            if (err == -1) {
+                error_ = "Error reading sparse file (generic error)";
+            } else {
+                error_ = StringPrintf("Error reading sparse file: %s", strerror(-err));
+            }
+        }
         return IO_ERROR;
     }
 
@@ -423,7 +430,12 @@ std::string FastBootDriver::Error() {
 }
 
 RetCode FastBootDriver::WaitForDisconnect() {
-    return transport_->WaitForDisconnect() ? IO_ERROR : SUCCESS;
+    auto result = transport_->WaitForDisconnect();
+    if (!result.ok()) {
+        error_ = result.error().message();
+        return IO_ERROR;
+    }
+    return SUCCESS;
 }
 
 /****************************** PROTECTED *************************************/
@@ -444,8 +456,8 @@ RetCode FastBootDriver::RawCommand(const std::string& cmd, std::string* response
         return BAD_ARG;
     }
 
-    if (transport_->Write(cmd.c_str(), cmd.size()) != static_cast<int>(cmd.size())) {
-        error_ = ErrnoStr("Write to device failed");
+    if (auto result = transport_->Write(cmd.c_str(), cmd.size()); !result.ok()) {
+        error_ = result.error().message();
         return IO_ERROR;
     }
 
@@ -478,12 +490,13 @@ RetCode FastBootDriver::HandleResponse(std::string* response, std::vector<std::s
     // erase response
     set_response("");
     while ((std::chrono::steady_clock::now() - start) < std::chrono::seconds(RESP_TIMEOUT)) {
-        int r = transport_->Read(status, FB_RESPONSE_SZ);
-        if (r < 0) {
-            error_ = ErrnoStr("Status read failed");
+        auto r_result = transport_->Read(status, FB_RESPONSE_SZ);
+        if (!r_result.ok()) {
+            error_ = r_result.error().message();
             return IO_ERROR;
         }
 
+        size_t r = *r_result;
         status[r] = '\0';  // Need the null terminator
         std::string input(status);
         if (android::base::StartsWith(input, "INFO")) {
@@ -568,12 +581,12 @@ RetCode FastBootDriver::SendBuffer(const void* buf, size_t size) {
         return BAD_ARG;
     }
     // Write the buffer
-    ssize_t tmp = transport_->Write(buf, size);
+    auto tmp = transport_->Write(buf, size);
 
-    if (tmp < 0) {
-        error_ = ErrnoStr("Write to device failed in SendBuffer()");
+    if (!tmp.ok()) {
+        error_ = tmp.error().message();
         return IO_ERROR;
-    } else if (static_cast<size_t>(tmp) != size) {
+    } else if (*tmp != size) {
         error_ = android::base::StringPrintf("Failed to write all %zu bytes", size);
 
         return IO_ERROR;
@@ -585,11 +598,13 @@ RetCode FastBootDriver::SendBuffer(const void* buf, size_t size) {
 RetCode FastBootDriver::ReadFully(void* buf, size_t size) {
     size_t left = size;
     while (left > 0) {
-        ssize_t n = transport_->Read(buf, left);
-        if (n < 0) {
-            error_ = ErrnoStr("Read from device failed in ReadFully()");
+        auto n_result = transport_->Read(buf, left);
+        if (!n_result.ok()) {
+            error_ = n_result.error().message();
             return IO_ERROR;
-        } else if (n == 0) {
+        }
+        size_t n = *n_result;
+        if (n == 0) {
             error_ = android::base::StringPrintf("Failed to read all %zu bytes", size);
             return IO_ERROR;
         }
@@ -611,7 +626,6 @@ int FastBootDriver::SparseWriteCallback(std::vector<char>& tpbuf, const char* da
     }
 
     if (SendBuffer(tpbuf)) {
-        error_ = ErrnoStr("Send failed in SparseWriteCallback()");
         return -1;
     }
     tpbuf.clear();
@@ -621,7 +635,6 @@ int FastBootDriver::SparseWriteCallback(std::vector<char>& tpbuf, const char* da
     size_t nchunks = (len - total) / TRANSPORT_CHUNK_SIZE;
     size_t nbytes = TRANSPORT_CHUNK_SIZE * nchunks;
     if (nbytes && SendBuffer(data + total, nbytes)) {  // Don't send a ZLP
-        error_ = ErrnoStr("Send failed in SparseWriteCallback()");
         return -1;
     }
     total += nbytes;

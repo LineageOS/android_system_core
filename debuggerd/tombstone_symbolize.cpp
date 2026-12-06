@@ -37,9 +37,9 @@ bool Symbolizer::Start(const std::vector<std::string>& debug_file_directories) {
     return false;
   }
 
-  std::vector<const char *> args;
+  std::vector<const char*> args;
   args.push_back("llvm-symbolizer");
-  for (const std::string &dir : debug_file_directories) {
+  for (const std::string& dir : debug_file_directories) {
     args.push_back("--debug-file-directory");
     args.push_back(dir.c_str());
   }
@@ -55,7 +55,7 @@ bool Symbolizer::Start(const std::vector<std::string>& debug_file_directories) {
     dup2(child_in.get(), STDIN_FILENO);
     dup2(child_out.get(), STDOUT_FILENO);
 
-    execvp("llvm-symbolizer", const_cast<char *const *>(args.data()));
+    execvp("llvm-symbolizer", const_cast<char* const*>(args.data()));
 
     fprintf(stderr, "unable to start llvm-symbolizer: %s\n", strerror(errno));
     _exit(1);
@@ -73,7 +73,7 @@ bool Symbolizer::Start(const std::vector<std::string>& debug_file_directories) {
   }
 }
 
-std::string Symbolizer::read_response() {
+std::string Symbolizer::read_response() const {
   std::string resp;
 
   while (resp.size() < 2 || resp[resp.size() - 2] != '\n' || resp[resp.size() - 1] != '\n') {
@@ -88,7 +88,8 @@ std::string Symbolizer::read_response() {
   return resp;
 }
 
-std::vector<Symbolizer::Frame> Symbolizer::SymbolizeCode(std::string path, uint64_t rel_pc) {
+std::vector<Symbolizer::Frame> Symbolizer::SymbolizeCode(const std::string& path,
+                                                         uint64_t rel_pc) const {
   std::string request = StringPrintf("CODE %s 0x%" PRIx64 "\n", path.c_str(), rel_pc);
   if (write(out_fd, request.c_str(), request.size()) != static_cast<ssize_t>(request.size())) {
     return {};
@@ -148,13 +149,14 @@ std::vector<Symbolizer::Frame> Symbolizer::SymbolizeCode(std::string path, uint6
   return frames;
 }
 
-void symbolize_backtrace_frame(const BacktraceFrame& frame, Symbolizer& sym) {
+std::string symbolize_backtrace_frame(const BacktraceFrame& frame, const Symbolizer& sym) {
   if (frame.build_id().empty()) {
-    return;
+    return "";
   }
 
+  std::string result;
   for (Symbolizer::Frame f : sym.SymbolizeCode("BUILDID:" + frame.build_id(), frame.rel_pc())) {
-    printf("          %s:%" PRId64 ":%" PRId64 " (%s)\n", f.file.c_str(), f.line, f.column,
-           f.function_name.c_str());
+    result += std::format("          {}:{}:{} ({})\n", f.file, f.line, f.column, f.function_name);
   }
+  return result;
 }

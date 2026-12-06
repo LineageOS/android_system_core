@@ -13,8 +13,10 @@
 // limitations under the License.
 
 use std::clone::Clone;
+use std::collections::HashSet;
 use std::convert::TryInto;
 use std::fmt::Display;
+use std::fs::File;
 use std::mem::replace;
 use std::os::unix::io::AsRawFd;
 use std::path::Path;
@@ -25,6 +27,7 @@ use std::sync::RwLock;
 use std::thread;
 use std::time::Duration;
 
+use libc::{c_void, off64_t, pread64};
 use log::debug;
 use log::error;
 use log::warn;
@@ -33,14 +36,13 @@ use nix::errno::Errno;
 use nix::fcntl::posix_fadvise;
 use regex::Regex;
 
+use crate::Error;
+use crate::ReplayArgs;
 use crate::args::ConfigFile;
+use crate::args::RecordMetric;
 use crate::format::Record;
 use crate::format::{FileId, RecordsFile};
 use crate::tracer::page_size;
-use crate::Error;
-use crate::ReplayArgs;
-use libc::{c_void, off64_t, pread64};
-use std::fs::File;
 
 const READ_SZ: usize = 1024 * 1024;
 
@@ -74,19 +76,33 @@ fn record_metric_slice(stat_path: &std::path::Path, metrics: &[(&str, &dyn std::
     }
 }
 
-fn record_metrics(stat_path: &Path, metrics: &ReplayMetrics, page_size_valid: bool) {
+fn record_metrics(
+    stat_path: &Path,
+    metrics: &ReplayMetrics,
+    selected_metrics: &HashSet<RecordMetric>,
+    page_size_valid: bool,
+) {
     // If we failed to obtain page size, the prefetched_pages is set to unknown.
     let prefetched_pages_metric: &dyn std::fmt::Display =
         if page_size_valid { &metrics.prefetched_pages_count } else { &"unknown" };
 
-    let metrics: &[(&str, &dyn std::fmt::Display)] = &[
-        ("prefetched_records", &metrics.prefetched_records_count),
-        ("prefetched_bytes", &metrics.prefetched_bytes_count),
-        ("prefetched_pages", prefetched_pages_metric),
-        ("exec_time_ms", &metrics.exec_time.as_millis()),
-    ];
+    let mut metrics_to_write: Vec<(&str, &dyn std::fmt::Display)> = Vec::new();
+    let exec_time_ms = metrics.exec_time.as_millis();
 
-    record_metric_slice(stat_path, metrics);
+    if selected_metrics.contains(&RecordMetric::PrefetchedRecords) {
+        metrics_to_write.push(("prefetched_records", &metrics.prefetched_records_count));
+    }
+    if selected_metrics.contains(&RecordMetric::PrefetchedBytes) {
+        metrics_to_write.push(("prefetched_bytes", &metrics.prefetched_bytes_count));
+    }
+    if selected_metrics.contains(&RecordMetric::PrefetchedPages) {
+        metrics_to_write.push(("prefetched_pages", prefetched_pages_metric));
+    }
+    if selected_metrics.contains(&RecordMetric::ExecTimeMs) {
+        metrics_to_write.push(("exec_time_ms", &exec_time_ms));
+    }
+
+    record_metric_slice(stat_path, &metrics_to_write);
 }
 
 fn readahead(
@@ -195,7 +211,7 @@ fn worker_internal(
                     // code is reading. So turn off prefetch.
 
                     if let Err(e) = posix_fadvise(
-                        file.as_raw_fd(),
+                        &file,
                         0,
                         0,
                         nix::fcntl::PosixFadviseAdvice::POSIX_FADV_RANDOM,
@@ -293,6 +309,7 @@ pub struct Replay {
     state: Arc<Mutex<SharedState>>,
     exclude_files_regex: Vec<Regex>,
     stat_path: Option<PathBuf>,
+    record_metrics: HashSet<RecordMetric>,
 }
 
 impl Replay {
@@ -322,7 +339,7 @@ impl Replay {
             }
         }
 
-        let stat_path = if args.record_metrics {
+        let stat_path = if !args.record_metrics.is_empty() {
             let stat_path = args.path.with_extension("stat");
             File::create(&stat_path).expect("Failed to create stat file");
             Some(stat_path)
@@ -342,6 +359,7 @@ impl Replay {
             })),
             exclude_files_regex,
             stat_path,
+            record_metrics: args.record_metrics.clone(),
         })
     }
 
@@ -379,10 +397,11 @@ impl Replay {
 
         let mut state = self.state.lock().unwrap();
 
+        // If `--record-metrics` is enabled, write the collected metrics to the stat file.
         if let Some(stat_path) = &self.stat_path {
             if state.result.is_ok() {
                 state.metrics.exec_time = start_time.elapsed();
-                record_metrics(stat_path, &state.metrics, page_size.is_some())
+                record_metrics(stat_path, &state.metrics, &self.record_metrics, page_size.is_some())
             }
         }
         replace(&mut state.result, Ok(()))
@@ -415,10 +434,10 @@ pub mod tests {
         time::Duration,
     };
 
-    use crate::format::DeviceNumber;
     use crate::format::FsInfo;
     use crate::format::InodeNumber;
     use crate::nanoseconds_since_boot;
+    use libc::dev_t;
     use nix::sys::mman::MapFlags;
     use nix::sys::mman::ProtFlags;
     use serde::Deserialize;
@@ -427,8 +446,8 @@ pub mod tests {
     use std::fs::OpenOptions;
     use std::num::NonZeroUsize;
     use std::os::fd::AsFd;
-    use std::os::unix::fs::symlink;
     use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::symlink;
     use std::ptr::NonNull;
     use tempfile::NamedTempFile;
 
@@ -512,7 +531,7 @@ pub mod tests {
         pub(crate) paths: HashMap<String, FileId>,
 
         // Read inode numbers
-        inode_numbers: HashMap<(DeviceNumber, InodeNumber), FileId>,
+        inode_numbers: HashMap<(dev_t, InodeNumber), FileId>,
     }
 
     impl RecordsFileBuilder {
@@ -762,7 +781,7 @@ pub mod tests {
             max_fds: 128,
             exit_on_error,
             config_path: config_file.path().to_owned(),
-            record_metrics: false,
+            record_metrics: HashSet::new(),
         })
         .unwrap();
 
@@ -855,7 +874,7 @@ pub mod tests {
             max_fds: 128,
             exit_on_error: false,
             config_path: config_file.path().to_owned(),
-            record_metrics: true, // Enable metrics for this test
+            record_metrics: RecordMetric::all(),
         };
 
         // Determine the expected stat file path.

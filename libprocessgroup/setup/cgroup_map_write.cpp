@@ -28,6 +28,7 @@
 #include <unistd.h>
 
 #include <android-base/logging.h>
+#include <android-base/strings.h>
 #include <processgroup/cgroup_descriptor.h>
 #include <processgroup/processgroup.h>
 #include <processgroup/setup.h>
@@ -35,10 +36,7 @@
 
 #include "../internal.h"
 
-static constexpr const char* CGROUPS_DESC_FILE = "/etc/cgroups.json";
-static constexpr const char* CGROUPS_DESC_VENDOR_FILE = "/vendor/etc/cgroups.json";
-
-static constexpr const char* TEMPLATE_CGROUPS_DESC_API_FILE = "/etc/task_profiles/cgroups_%u.json";
+using android::base::StrCat;
 
 static bool ChangeDirModeAndOwner(const std::string& path, mode_t mode, const std::string& uid,
                                   const std::string& gid, bool permissive_mode = false) {
@@ -78,7 +76,7 @@ static bool ChangeDirModeAndOwner(const std::string& path, mode_t mode, const st
             continue;
         }
 
-        std::string file_path = path + "/" + dir_entry->d_name;
+        std::string file_path = StrCat(path, "/", dir_entry->d_name);
 
         if (pw_uid != -1 && lchown(file_path.c_str(), pw_uid, gr_gid) < 0) {
             PLOG(ERROR) << "lchown() failed for " << file_path;
@@ -134,7 +132,7 @@ static bool IsOptionalController(const CgroupController* controller) {
     return controller->flags() & CGROUPRC_CONTROLLER_FLAG_OPTIONAL;
 }
 
-static bool MountV2CgroupController(const CgroupDescriptor& descriptor) {
+static bool MountV2CgroupController(CgroupDescriptor& descriptor) {
     const CgroupController* controller = descriptor.controller();
 
     // /sys/fs/cgroup is created by cgroup2 with specific selinux permissions,
@@ -144,18 +142,10 @@ static bool MountV2CgroupController(const CgroupDescriptor& descriptor) {
         return false;
     }
 
-    // The memory_recursiveprot mount option has been introduced by kernel commit
-    // 8a931f801340 ("mm: memcontrol: recursive memory.low protection"; v5.7). Try first to
-    // mount with that option enabled. If mounting fails because the kernel is too old,
-    // retry without that mount option.
-    if (mount("none", controller->path(), "cgroup2", MS_NODEV | MS_NOEXEC | MS_NOSUID,
+    if (mount("none", controller->path().c_str(), "cgroup2", MS_NODEV | MS_NOEXEC | MS_NOSUID,
               "memory_recursiveprot") < 0) {
-        LOG(INFO) << "Mounting memcg with memory_recursiveprot failed. Retrying without.";
-        if (mount("none", controller->path(), "cgroup2", MS_NODEV | MS_NOEXEC | MS_NOSUID,
-                  nullptr) < 0) {
-            PLOG(ERROR) << "Failed to mount cgroup v2";
-            return IsOptionalController(controller);
-        }
+        PLOG(ERROR) << "Failed to mount cgroup v2";
+        return IsOptionalController(controller);
     }
 
     // selinux permissions change after mounting, so it's ok to change mode and owner now
@@ -165,10 +155,11 @@ static bool MountV2CgroupController(const CgroupDescriptor& descriptor) {
         return IsOptionalController(controller);
     }
 
+    descriptor.set_mounted(true);
     return true;
 }
 
-static bool ActivateV2CgroupController(const CgroupDescriptor& descriptor) {
+static bool ActivateV2CgroupController(CgroupDescriptor& descriptor) {
     const CgroupController* controller = descriptor.controller();
 
     if (!Mkdir(controller->path(), descriptor.mode(), descriptor.uid(), descriptor.gid())) {
@@ -176,10 +167,15 @@ static bool ActivateV2CgroupController(const CgroupDescriptor& descriptor) {
         return descriptor.controller()->flags() & CGROUPRC_CONTROLLER_FLAG_OPTIONAL;
     }
 
-    return ::ActivateControllers(controller->path(), {{controller->name(), descriptor}});
+    if (::ActivateControllers(controller->path(), {{controller->name(), descriptor}})) {
+        descriptor.set_mounted(true);
+        return true;
+    }
+
+    return descriptor.controller()->flags() & CGROUPRC_CONTROLLER_FLAG_OPTIONAL;
 }
 
-static bool MountV1CgroupController(const CgroupDescriptor& descriptor) {
+static bool MountV1CgroupController(CgroupDescriptor& descriptor) {
     const CgroupController* controller = descriptor.controller();
 
     // mkdir <path> [mode] [owner] [group]
@@ -190,7 +186,7 @@ static bool MountV1CgroupController(const CgroupDescriptor& descriptor) {
 
     std::string options = controller->name();
 
-    if (!strcmp(controller->name(), "cpuset")) {
+    if (controller->name() == "cpuset") {
         // Android depends on the noprefix option for cpuset so that cgroupfs files are not prefixed
         // with the controller name. For example /dev/cpuset/cpus instead of
         //                                       /dev/cpuset/cpuset.cpus.
@@ -199,7 +195,7 @@ static bool MountV1CgroupController(const CgroupDescriptor& descriptor) {
         options += ",noprefix,cpuset_v2_mode";
     }
 
-    if (mount("none", controller->path(), "cgroup", MS_NODEV | MS_NOEXEC | MS_NOSUID,
+    if (mount("none", controller->path().c_str(), "cgroup", MS_NODEV | MS_NOEXEC | MS_NOSUID,
               options.c_str())) {
         if (IsOptionalController(controller)) {
             PLOG(INFO) << "Failed to mount optional controller " << controller->name();
@@ -208,10 +204,11 @@ static bool MountV1CgroupController(const CgroupDescriptor& descriptor) {
         PLOG(ERROR) << "Failed to mount controller " << controller->name();
         return false;
     }
+    descriptor.set_mounted(true);
     return true;
 }
 
-static bool SetupCgroup(const CgroupDescriptor& descriptor) {
+static bool SetupCgroup(CgroupDescriptor& descriptor) {
     const CgroupController* controller = descriptor.controller();
 
     if (controller->version() == 2) {
@@ -228,7 +225,7 @@ static bool SetupCgroup(const CgroupDescriptor& descriptor) {
 #else
 
 // Stubs for non-Android targets.
-static bool SetupCgroup(const CgroupDescriptor&) {
+static bool SetupCgroup(CgroupDescriptor&) {
     return false;
 }
 
@@ -236,9 +233,8 @@ static bool SetupCgroup(const CgroupDescriptor&) {
 
 CgroupDescriptor::CgroupDescriptor(uint32_t version, const std::string& name,
                                    const std::string& path, mode_t mode, const std::string& uid,
-                                   const std::string& gid, uint32_t flags,
-                                   uint32_t max_activation_depth)
-    : controller_(version, flags, name, path, max_activation_depth),
+                                   const std::string& gid, uint32_t flags)
+    : controller_(version, flags, name, path),
       mode_(mode),
       uid_(uid),
       gid_(gid) {}
@@ -296,13 +292,13 @@ bool CgroupSetup() {
     }
 
     const auto it = descriptors.find(CGROUPV2_HIERARCHY_NAME);
-    const std::string cgroup_v2_root = (it == descriptors.end())
+    const std::string_view cgroup_v2_root = (it == descriptors.end())
                                                ? CGROUP_V2_ROOT_DEFAULT
                                                : it->second.controller()->path();
 
     LOG(INFO) << "Using system/app isolation under: " << cgroup_v2_root;
-    if (!CreateV2SubHierarchy(cgroup_v2_root + "/apps", descriptors) ||
-        !CreateV2SubHierarchy(cgroup_v2_root + "/system", descriptors)) {
+    if (!CreateV2SubHierarchy(StrCat(cgroup_v2_root, "/apps"), descriptors) ||
+        !CreateV2SubHierarchy(StrCat(cgroup_v2_root, "/system"), descriptors)) {
         return false;
     }
 

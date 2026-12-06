@@ -33,7 +33,6 @@
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/properties.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <fs_mgr.h>
 #include <fstab/fstab.h>
@@ -42,7 +41,7 @@
 #include "epoll.h"
 
 using android::base::Basename;
-using android::base::StringPrintf;
+using android::base::StrCat;
 
 namespace android {
 namespace init {
@@ -96,7 +95,7 @@ std::string GetRootDisk(std::string blockdev) {
     std::error_code ec;
     for (const auto& entry : std::filesystem::directory_iterator("/sys/block", ec)) {
         const std::string path = entry.path().string();
-        if (std::filesystem::exists(StringPrintf("%s/%s", path.c_str(), blockdev.c_str()))) {
+        if (std::filesystem::exists(StrCat(path, "/", blockdev))) {
             return Basename(path);
         }
     }
@@ -168,7 +167,7 @@ MountHandler::MountHandler(Epoll* epoll) : epoll_(epoll), fp_(fopen("/proc/mount
     if (!fp_) PLOG(FATAL) << "Could not open /proc/mounts";
     auto result = epoll->RegisterHandler(
             fileno(fp_.get()), [this]() { this->MountHandlerFunction(); }, EPOLLERR | EPOLLPRI);
-    if (!result.ok()) LOG(FATAL) << result.error();
+    if (!result.has_value()) LOG(FATAL) << result.error();
 }
 
 MountHandler::~MountHandler() {

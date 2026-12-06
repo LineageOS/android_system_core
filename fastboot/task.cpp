@@ -18,6 +18,7 @@
 
 #include <android-base/file.h>
 #include <android-base/parseint.h>
+#include <android-base/strings.h>
 #include <android-base/unique_fd.h>
 
 #include "fastboot.h"
@@ -267,11 +268,11 @@ std::string RebootTask::ToString() const {
 
 OptimizedFlashSuperTask::OptimizedFlashSuperTask(const std::string& super_name,
                                                  std::unique_ptr<SuperFlashHelper> helper,
-                                                 SparsePtr sparse_layout, uint64_t super_size,
-                                                 const FlashingPlan* fp)
+                                                 std::map<std::string, SparsePtr> sparse_layouts,
+                                                 uint64_t super_size, const FlashingPlan* fp)
     : super_name_(super_name),
       helper_(std::move(helper)),
-      sparse_layout_(std::move(sparse_layout)),
+      sparse_layouts_(std::move(sparse_layouts)),
       super_size_(super_size),
       fp_(fp) {}
 
@@ -279,17 +280,19 @@ void OptimizedFlashSuperTask::Run() {
     // Use the reported super partition size as the upper limit, rather than
     // sparse_file_len, which (1) can fail and (2) is kind of expensive, since
     // it will map in all of the embedded fds.
-    std::vector<SparsePtr> files;
-    if (int limit = get_sparse_limit(super_size_, fp_)) {
-        if (!split_file(sparse_layout_.get(), limit, &files)) {
-            LOG(FATAL) << "Failed to resparse super partition";
+    for (auto& [device_name, sparse_layout] : sparse_layouts_) {
+        std::vector<SparsePtr> files;
+        if (int limit = get_sparse_limit(super_size_, fp_)) {
+            if (!split_file(sparse_layout.get(), limit, &files)) {
+                LOG(FATAL) << "Failed to resparse partition: " << device_name;
+            }
+        } else {
+            files.emplace_back(std::move(sparse_layout));
         }
-    } else {
-        files.emplace_back(std::move(sparse_layout_));
-    }
 
-    // Send the data to the device.
-    flash_partition_files(fp_->fb, super_name_, files);
+        // Send the data to the device.
+        flash_partition_files(fp_->fb, device_name, files);
+    }
 }
 
 std::string OptimizedFlashSuperTask::ToString() const {
@@ -379,7 +382,7 @@ std::unique_ptr<OptimizedFlashSuperTask> OptimizedFlashSuperTask::Initialize(
     }
 
     auto s = helper->GetSparseLayout();
-    if (!s) return nullptr;
+    if (s.empty()) return nullptr;
 
     // Remove tasks that are concatenated into this optimized task
     auto remove_if_callback = [&](const auto& task) -> bool {
@@ -487,4 +490,20 @@ void WipeTask::Run() {
 
 std::string WipeTask::ToString() const {
     return "erase " + pname_;
+}
+
+OemTask::OemTask(const FlashingPlan* fp, const std::string& cmd,
+                 const std::vector<std::string>& args)
+    : fp_(fp), cmd_(cmd), args_(args) {};
+
+void OemTask::Run() {
+    std::string cmd = this->ToString();
+    if (fp_->fb->RawCommand(cmd, "") != fastboot::SUCCESS) {
+        LOG(ERROR) << "oem task failed for command: " << cmd;
+    }
+    return;
+}
+
+std::string OemTask::ToString() const {
+    return cmd_ + " " + android::base::Join(args_, " ");
 }

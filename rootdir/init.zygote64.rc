@@ -18,3 +18,6 @@ service zygote /system/bin/app_process64 -Xzygote /system/bin --zygote --start-s
     onrestart restart wificond
     task_profiles ProcessCapacityHigh MaxPerformance
     critical window=${zygote.critical_window.minute:-off} target=zygote-fatal
+
+    # Set LD_PTSHARE=1 to tell the linker to use Zygote Aware Page Table Sharing (ZAPTS)
+    setenv LD_PTSHARE ${ro.zapts.ptshare:-0}

@@ -18,3 +18,6 @@
 
 // Portable (Mac/Linux) way to mark a fd non_blocking.
 int toggle_O_NONBLOCK(int fd);
+
+// Portable (Mac/Linux) way to mark a fd cloexec.
+int toggle_O_CLOEXEC(int fd);

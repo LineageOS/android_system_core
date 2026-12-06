@@ -16,10 +16,7 @@
 
 #include "uevent_dependency_graph.h"
 
-#include <cstdlib>
-#include <mutex>
 #include <optional>
-#include <thread>
 
 #include <gtest/gtest.h>
 
@@ -223,71 +220,26 @@ TEST(UeventDependencyGraphTest, PushEventsWithDependencyOnPending) {
     EXPECT_FALSE(graph.PopDependencyFreeEvent().has_value());
 }
 
-TEST(UeventDependencyGraphTest, WaitDependencyFreeEventBlocksUntilDependencyIsMet) {
+TEST(UeventDependencyGraphTest, PopDependencyFreeEventSkippingCompletedEvents) {
+    // Verifies that PopDependencyFreeEvent skips sequence numbers in
+    // dependency_free_events_ that have already been marked completed and removed from events_.
     UeventDependencyGraph graph;
-    bool t_started = false;
-    std::mutex m;
-    std::condition_variable cv;
-
     Uevent uevent1 = {.action = "add", .path = "devices/block/sda", .seqnum = 1};
-    Uevent uevent2 = {.action = "add", .path = "devices/block/sda/child", .seqnum = 2};
-    Uevent uevent3 = {.action = "add", .path = "devices/block/sda/child/grandchild", .seqnum = 3};
+    Uevent uevent2 = {.action = "add", .path = "devices/block/sdb", .seqnum = 2};
 
     graph.Add(uevent1);
     graph.Add(uevent2);
-    graph.Add(uevent3);
-    EXPECT_EQ(graph.PopDependencyFreeEvent()->seqnum, uevent1.seqnum);
-    EXPECT_FALSE(graph.PopDependencyFreeEvent().has_value());
 
-    std::thread t([&graph, &uevent2, &t_started, &m, &cv]() {
-        m.lock();
-        t_started = true;
-        m.unlock();
-        cv.notify_all();
-        // Should wait until uevent2 is available
-        EXPECT_EQ(graph.WaitDependencyFreeEvent().seqnum, uevent2.seqnum);
-        // Unblock uevent3
-        graph.MarkEventCompleted(uevent2.seqnum);
-    });
-
-    // Wait for the thread to start, which waits for uevent2
-    std::unique_lock<std::mutex> lock(m);
-    cv.wait(lock, [&t_started] { return t_started; });
-    lock.unlock();
-    // Kick the uevent2 for the thread
+    // Mark event 1 completed directly before popping it.
+    // This removes seqnum 1 from events_ while seqnum 1 remains in dependency_free_events_.
     graph.MarkEventCompleted(uevent1.seqnum);
-    t.join();
-    EXPECT_EQ(graph.PopDependencyFreeEvent()->seqnum, uevent3.seqnum);
-}
 
-TEST(UeventDependencyGraphTest, WaitDependencyFreeEventReturnsIfDependencyFreeOneIsAvailable) {
-    UeventDependencyGraph graph;
-    bool t_started = false;
-    std::mutex m;
-    std::condition_variable cv;
+    // PopDependencyFreeEvent should skip the removed seqnum 1 and return uevent2.
+    std::optional<Uevent> result = graph.PopDependencyFreeEvent();
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(2, result->seqnum);
 
-    Uevent uevent1 = {.action = "add", .path = "devices/block/sda", .seqnum = 1};
-    Uevent uevent2 = {.action = "add", .path = "devices/block/sda/child", .seqnum = 2};
-    Uevent uevent3 = {.action = "add", .path = "devices/block/sda/child/grandchild", .seqnum = 3};
-
-    graph.Add(uevent1);
-    graph.Add(uevent2);
-    graph.Add(uevent3);
-
-    // No dependency free events are available until uevent1 is processed
-    EXPECT_EQ(graph.PopDependencyFreeEvent()->seqnum, uevent1.seqnum);
-    EXPECT_FALSE(graph.PopDependencyFreeEvent().has_value());
-
-    // Should kick uevent2 and WaitDependencyFreeEvent immediately returns it.
-    graph.MarkEventCompleted(uevent1.seqnum);
-    EXPECT_EQ(graph.WaitDependencyFreeEvent().seqnum, uevent2.seqnum);
-
-    // Should kick uevent3 and WaitDependencyFreeEvent immediately returns it.
-    graph.MarkEventCompleted(uevent2.seqnum);
-    EXPECT_EQ(graph.WaitDependencyFreeEvent().seqnum, uevent3.seqnum);
-
-    // No more events should be available
-    graph.MarkEventCompleted(uevent3.seqnum);
+    // Queue should now be empty.
     EXPECT_FALSE(graph.PopDependencyFreeEvent().has_value());
 }
 

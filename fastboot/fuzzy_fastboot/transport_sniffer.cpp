@@ -17,18 +17,19 @@ TransportSniffer::~TransportSniffer() {
     Close();
 }
 
-ssize_t TransportSniffer::Read(void* data, size_t len) {
+Result<size_t> TransportSniffer::Read(void* data, size_t len) {
     ProcessSerial();
 
-    ssize_t ret = transport_->Read(data, len);
-    if (ret < 0) {
-        const char* err = strerror(errno);
-        std::vector<char> buf(err, err + strlen(err));
+    auto result = transport_->Read(data, len);
+    if (!result.ok()) {
+        std::string err = result.error().message();
+        std::vector<char> buf(err.begin(), err.end());
         Event e(READ_ERROR, std::move(buf));
         transfers_.push_back(e);
-        return ret;
+        return result;
     }
 
+    size_t ret = *result;
     char* cdata = static_cast<char*>(data);
     std::vector<char> buf(cdata, cdata + ret);
     Event e(READ, std::move(buf));
@@ -38,18 +39,19 @@ ssize_t TransportSniffer::Read(void* data, size_t len) {
     return ret;
 }
 
-ssize_t TransportSniffer::Write(const void* data, size_t len) {
+Result<size_t> TransportSniffer::Write(const void* data, size_t len) {
     ProcessSerial();
 
-    size_t ret = transport_->Write(data, len);
-    if (ret != len) {
-        const char* err = strerror(errno);
-        std::vector<char> buf(err, err + strlen(err));
+    auto result = transport_->Write(data, len);
+    if (!result.ok()) {
+        std::string err = result.error().message();
+        std::vector<char> buf(err.begin(), err.end());
         Event e(WRITE_ERROR, std::move(buf));
         transfers_.push_back(e);
-        return ret;
+        return result;
     }
 
+    size_t ret = *result;
     const char* cdata = static_cast<const char*>(data);
     std::vector<char> buf(cdata, cdata + len);
     Event e(WRITE, std::move(buf));
@@ -59,18 +61,17 @@ ssize_t TransportSniffer::Write(const void* data, size_t len) {
     return ret;
 }
 
-int TransportSniffer::Close() {
-    return transport_->Close();
+void TransportSniffer::Close() {
+    transport_->Close();
 }
 
-int TransportSniffer::Reset() {
+void TransportSniffer::Reset() {
     ProcessSerial();
-    int ret = transport_->Reset();
+    transport_->Reset();
     std::vector<char> buf;
     Event e(RESET, std::move(buf));
     transfers_.push_back(e);
     ProcessSerial();
-    return ret;
 }
 
 const std::vector<TransportSniffer::Event> TransportSniffer::Transfers() {

@@ -61,7 +61,11 @@ TEST(SuperFlashHelper, ImageEquality) {
     ASSERT_TRUE(helper.Open(super_empty_fd));
     ASSERT_TRUE(helper.AddPartition("system_a", "system.img", false));
 
-    auto sparse_file = helper.GetSparseLayout();
+    auto sparse_layouts = helper.GetSparseLayout();
+    ASSERT_FALSE(sparse_layouts.empty());
+    auto iter = sparse_layouts.find("super");
+    ASSERT_NE(iter, sparse_layouts.end());
+    auto& sparse_file = iter->second;
     ASSERT_NE(sparse_file, nullptr);
 
     TemporaryFile fb_super;

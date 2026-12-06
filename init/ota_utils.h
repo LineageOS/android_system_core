@@ -19,6 +19,14 @@
 namespace android {
 namespace init {
 
+// This does not check the slot; it simply checks the install state, so it may
+// have false positives if used to determine whether we are actually booting
+// an unverified OTA. It is primarily used to decide whether instrumentation
+// is needed for rollback diagnostics.
+bool IsUnverifiedOtaInProgress();
+
+// Returns whether we are currently booting into an OTA and sys.boot_complete
+// has not yet triggered or marked the new slot as successful.
 bool AttemptingToBootNewSlot();
 
 }  // namespace init

@@ -15,6 +15,7 @@
 
 package {
     default_applicable_licenses: ["Android-Apache-2.0"],
+    default_team: "trendy_team_system_performance",
 }
 
 rust_library {
@@ -63,4 +64,23 @@ cc_library_static {
         "libprocessgroup_headers",
         "libprocessgroup_rust_bridge_headers",
     ],
+}
+
+rust_test {
+    name: "libprocessgroup_rust_test",
+    crate_name: "processgroup_test",
+    srcs: ["src/lib.rs"],
+    edition: "2024",
+    rustlibs: [
+        "libcxx",
+        "liblibc",
+        "libstatic_assertions",
+    ],
+    shared_libs: [
+        "libprocessgroup",
+    ],
+    static_libs: [
+        "libprocessgroup_rust_bridge",
+    ],
+    test_suites: ["general-tests"],
 }

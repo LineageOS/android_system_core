@@ -20,33 +20,34 @@
 #include <errno.h>
 #include <unistd.h>
 
-#include <regex>
+#include <string_view>
 
 #include <android-base/file.h>
 #include <android-base/logging.h>
-#include <android-base/stringprintf.h>
+#include <android-base/strings.h>
 #include <cgroup_map.h>
 #include <processgroup/processgroup.h>
 #include <processgroup/util.h>
 
-using android::base::StringPrintf;
+using android::base::StrCat;
+using android::base::StringReplace;
 using android::base::WriteStringToFile;
 
-static constexpr const char* CGROUP_PROCS_FILE = "/cgroup.procs";
-static constexpr const char* CGROUP_TASKS_FILE = "/tasks";
-static constexpr const char* CGROUP_TASKS_FILE_V2 = "/cgroup.threads";
+static constexpr std::string_view CGROUP_PROCS_FILE = "/cgroup.procs";
+static constexpr std::string_view CGROUP_TASKS_FILE = "/tasks";
+static constexpr std::string_view CGROUP_TASKS_FILE_V2 = "/cgroup.threads";
 
 uint32_t CgroupControllerWrapper::version() const {
     CHECK(HasValue());
     return controller_->version();
 }
 
-const char* CgroupControllerWrapper::name() const {
+std::string_view CgroupControllerWrapper::name() const {
     CHECK(HasValue());
     return controller_->name();
 }
 
-const char* CgroupControllerWrapper::path() const {
+std::string_view CgroupControllerWrapper::path() const {
     CHECK(HasValue());
     return controller_->path();
 }
@@ -59,38 +60,43 @@ bool CgroupControllerWrapper::IsUsable() {
     if (!HasValue()) return false;
 
     if (state_ == UNKNOWN) {
-        if (__builtin_available(android 30, *)) {
-            uint32_t flags = controller_->flags();
-            state_ = (flags & CGROUPRC_CONTROLLER_FLAG_MOUNTED) != 0 ? USABLE : MISSING;
+        uint32_t flags = controller_->flags();
+        bool usable = false;
+        if (version() == 1 || (flags & CGROUPRC_CONTROLLER_FLAG_NEEDS_ACTIVATION)) {
+            usable = (flags & CGROUPRC_CONTROLLER_FLAG_MOUNTED) != 0;
         } else {
-            state_ = access(GetProcsFilePath("", 0, 0).c_str(), F_OK) == 0 ? USABLE : MISSING;
+            CgroupControllerWrapper cgv2 =
+                    CgroupMap::GetInstance().FindController(CGROUPV2_HIERARCHY_NAME);
+            usable = cgv2.HasValue() &&
+                    (cgv2.controller_->flags() & CGROUPRC_CONTROLLER_FLAG_MOUNTED) != 0;
         }
+
+        state_ = usable ? USABLE : MISSING;
     }
 
     return state_ == USABLE;
 }
 
 std::string CgroupControllerWrapper::GetTasksFilePath(const std::string& rel_path) const {
-    std::string tasks_path = path();
+    std::string_view tasks_file = (version() == 1) ? CGROUP_TASKS_FILE : CGROUP_TASKS_FILE_V2;
 
     if (!rel_path.empty()) {
-        tasks_path += "/" + rel_path;
+        return StrCat(path(), "/", rel_path, tasks_file);
     }
-    return (version() == 1) ? tasks_path + CGROUP_TASKS_FILE : tasks_path + CGROUP_TASKS_FILE_V2;
+    return StrCat(path(), tasks_file);
 }
 
 std::string CgroupControllerWrapper::GetProcsFilePath(const std::string& rel_path, uid_t uid,
                                                       pid_t pid) const {
-    std::string proc_path(path());
-    proc_path.append("/").append(rel_path);
-    proc_path = regex_replace(proc_path, std::regex("<uid>"), std::to_string(uid));
-    proc_path = regex_replace(proc_path, std::regex("<pid>"), std::to_string(pid));
+    std::string proc_path = StrCat(path(), "/", rel_path);
+    proc_path = StringReplace(proc_path, "<uid>", std::to_string(uid), true);
+    proc_path = StringReplace(proc_path, "<pid>", std::to_string(pid), true);
 
-    return proc_path.append(CGROUP_PROCS_FILE);
+    return StrCat(proc_path, CGROUP_PROCS_FILE);
 }
 
 bool CgroupControllerWrapper::GetTaskGroup(pid_t tid, std::string* group) const {
-    std::string file_name = StringPrintf("/proc/%d/cgroup", tid);
+    std::string file_name = StrCat("/proc/", std::to_string(tid), "/cgroup");
     std::string content;
     if (!android::base::ReadFileToString(file_name, &content)) {
         PLOG(ERROR) << "Failed to read " << file_name;
@@ -108,7 +114,7 @@ bool CgroupControllerWrapper::GetTaskGroup(pid_t tid, std::string* group) const 
     if (version() == 2) {
         cg_tag = "0::";
     } else {
-        cg_tag = StringPrintf(":%s:", name());
+        cg_tag = StrCat(":", name(), ":");
     }
     size_t start_pos = content.find(cg_tag);
     if (start_pos == std::string::npos) {

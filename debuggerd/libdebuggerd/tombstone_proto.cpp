@@ -16,11 +16,8 @@
 
 #define LOG_TAG "DEBUG"
 
-#include "libdebuggerd/tombstone.h"
 #include "libdebuggerd/gwp_asan.h"
-#if defined(USE_SCUDO)
-#include "libdebuggerd/scudo.h"
-#endif
+#include "libdebuggerd/tombstone.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -65,6 +62,7 @@
 
 #include <procinfo/process.h>
 #include <unwindstack/AndroidUnwinder.h>
+#include <unwindstack/Demangle.h>
 #include <unwindstack/Error.h>
 #include <unwindstack/MachineArm.h>
 #include <unwindstack/MachineArm64.h>
@@ -317,7 +315,6 @@ static std::optional<std::string> maybe_stack_mte_cause(
 }
 #endif
 
-#if defined(USE_SCUDO)
 static std::optional<std::string> maybe_buffer_corruption(unwindstack::Maps* maps,
                                                           unwindstack::MapInfo* fault_map_info,
                                                           const uint64_t fault_address) {
@@ -364,18 +361,65 @@ static std::optional<std::string> maybe_buffer_corruption(unwindstack::Maps* map
 
   return {};
 }
-#endif
+
+static void FillInScudoCause(unwindstack::AndroidUnwinder* unwinder, uintptr_t untagged_fault_addr,
+                             const android_mallopt_error_report_t& report, Cause* cause) {
+  MemoryError* memory_error = cause->mutable_memory_error();
+  HeapObject* heap_object = memory_error->mutable_heap();
+
+  memory_error->set_tool(MemoryError_Tool_SCUDO);
+  switch (report.type) {
+    case android_mallopt_error_report_t::USE_AFTER_FREE:
+      memory_error->set_type(MemoryError_Type_USE_AFTER_FREE);
+      break;
+    case android_mallopt_error_report_t::BUFFER_OVERFLOW:
+      memory_error->set_type(MemoryError_Type_BUFFER_OVERFLOW);
+      break;
+    case android_mallopt_error_report_t::BUFFER_UNDERFLOW:
+      memory_error->set_type(MemoryError_Type_BUFFER_UNDERFLOW);
+      break;
+    default:
+      memory_error->set_type(MemoryError_Type_NONE);
+      break;
+  }
+
+  heap_object->set_address(report.allocation_address);
+  heap_object->set_size(report.allocation_size);
+
+  heap_object->set_allocation_tid(report.allocation_tid);
+  for (size_t i = 0; i < arraysize(report.allocation_trace) && report.allocation_trace[i]; ++i) {
+    unwindstack::FrameData frame_data = unwinder->BuildFrameFromPcOnly(report.allocation_trace[i]);
+    BacktraceFrame* f = heap_object->add_allocation_backtrace();
+    fill_in_backtrace_frame(f, frame_data);
+  }
+
+  heap_object->set_deallocation_tid(report.deallocation_tid);
+  for (size_t i = 0; i < arraysize(report.deallocation_trace) && report.deallocation_trace[i];
+       ++i) {
+    unwindstack::FrameData frame_data =
+        unwinder->BuildFrameFromPcOnly(report.deallocation_trace[i]);
+    BacktraceFrame* f = heap_object->add_deallocation_backtrace();
+    fill_in_backtrace_frame(f, frame_data);
+  }
+
+  set_human_readable_cause(cause, untagged_fault_addr);
+}
 
 static void dump_probable_cause(Tombstone* tombstone, unwindstack::AndroidUnwinder* unwinder,
                                 const ProcessInfo& process_info, const ThreadInfo& target_thread,
                                 [[maybe_unused]] const std::map<pid_t, ThreadInfo>& threads) {
-#if defined(USE_SCUDO)
-  ScudoCrashData scudo_crash_data(unwinder->GetProcessMemory().get(), process_info);
-  if (scudo_crash_data.CrashIsMine()) {
-    scudo_crash_data.AddCauseProtos(tombstone, unwinder);
+  if (process_info.reports[0].type != android_mallopt_error_report_t::NONE) {
+    // Currently, these reports are Scudo only.
+    for (size_t i = 0; i < sizeof(process_info.reports) / sizeof(android_mallopt_error_report_t);
+         i++) {
+      if (process_info.reports[i].type == android_mallopt_error_report_t::NONE) {
+        break;
+      }
+      FillInScudoCause(unwinder, process_info.untagged_fault_address, process_info.reports[i],
+                       tombstone->add_causes());
+    }
     return;
   }
-#endif
 
   GwpAsanCrashData gwp_asan_crash_data(unwinder->GetProcessMemory().get(), process_info,
                                        target_thread);
@@ -411,14 +455,10 @@ static void dump_probable_cause(Tombstone* tombstone, unwindstack::AndroidUnwind
       } else if (((map_info->flags() & PROT_EXEC) == 0) &&
                  fault_addr == target_thread.registers->pc()) {
         cause = "trying to execute non-executable memory.";
-      }
-#if defined(USE_SCUDO)
-      // This can only be detected on Scudo.
-      else if ((map_info->flags() & (PROT_EXEC | PROT_READ | PROT_WRITE)) == 0) {
+      } else if ((map_info->flags() & (PROT_EXEC | PROT_READ | PROT_WRITE)) == 0) {
         // Potential fault in guard page, see if it's a buffer corruption.
         cause = maybe_buffer_corruption(maps, map_info.get(), fault_addr);
       }
-#endif
     }
   }
 #if defined(__aarch64__) && defined(SEGV_MTESERR)
@@ -565,7 +605,7 @@ void fill_in_backtrace_frame(BacktraceFrame* f, const unwindstack::FrameData& fr
   f->set_sp(frame.sp);
 
   if (!frame.function_name.empty()) {
-    f->set_function_name(frame.function_name);
+    f->set_function_name(unwindstack::DemangleNameIfNeeded(frame.function_name));
   }
 
   f->set_function_offset(frame.function_offset);
@@ -686,7 +726,6 @@ static void dump_thread(Tombstone* tombstone, unwindstack::AndroidUnwinder* unwi
     unwind_ret = unwinder->Unwind(thread_info.tid, data);
   }
   if (unwind_ret) {
-    data.DemangleFunctionNames();
     dump_thread_backtrace(data.frames, thread);
   } else {
     async_safe_format_log(ANDROID_LOG_ERROR, LOG_TAG, "Unwind failed for tid %d: Error %s",
@@ -707,7 +746,6 @@ static void dump_thread(Tombstone* tombstone, unwindstack::AndroidUnwinder* unwi
     unwindstack::AndroidUnwinderData guest_data;
     guest_data.saved_initial_regs = std::make_optional<std::unique_ptr<unwindstack::Regs>>();
     if (guest_unwinder->Unwind(thread_info.guest_registers.get(), guest_data)) {
-      guest_data.DemangleFunctionNames();
       dump_thread_backtrace(guest_data.frames, guest_thread);
     } else {
       async_safe_format_log(ANDROID_LOG_ERROR, LOG_TAG,

@@ -28,6 +28,9 @@
 #include <android-base/logging.h>
 #include <android-base/properties.h>
 
+using android::base::ErrnoError;
+using android::base::Error;
+
 constexpr int kMaxPacketSizeFs = 64;
 constexpr int kMaxPacketSizeHs = 512;
 constexpr int kMaxPacketsizeSs = 1024;
@@ -249,14 +252,12 @@ ClientUsbTransport::ClientUsbTransport()
     }
 }
 
-ssize_t ClientUsbTransport::Read(void* data, size_t len) {
+Result<size_t> ClientUsbTransport::Read(void* data, size_t len) {
     if (handle_ == nullptr) {
-        LOG(ERROR) << "ClientUsbTransport: no handle";
-        return -1;
+        return Error() << "ClientUsbTransport: no handle";
     }
     if (len > SSIZE_MAX) {
-        LOG(ERROR) << "ClientUsbTransport: maximum length exceeds bounds";
-        return -1;
+        return Error() << "ClientUsbTransport: maximum length exceeds bounds";
     }
     char* char_data = static_cast<char*>(data);
     size_t bytes_read_total = 0;
@@ -265,8 +266,8 @@ ssize_t ClientUsbTransport::Read(void* data, size_t len) {
         auto bytes_read_now =
                 handle_->read(handle_.get(), char_data, bytes_to_read, true /* allow_partial */);
         if (bytes_read_now < 0) {
-            PLOG(ERROR) << "ClientUsbTransport: read failed";
-            return bytes_read_total == 0 ? -1 : bytes_read_total;
+            if (bytes_read_total > 0) return bytes_read_total;
+            return ErrnoError() << "ClientUsbTransport: read failed";
         }
         bytes_read_total += bytes_read_now;
         char_data += bytes_read_now;
@@ -277,9 +278,9 @@ ssize_t ClientUsbTransport::Read(void* data, size_t len) {
     return bytes_read_total;
 }
 
-ssize_t ClientUsbTransport::Write(const void* data, size_t len) {
+Result<size_t> ClientUsbTransport::Write(const void* data, size_t len) {
     if (handle_ == nullptr || len > SSIZE_MAX) {
-        return -1;
+        return Error() << "ClientUsbTransport: invalid handle or length";
     }
     const char* char_data = reinterpret_cast<const char*>(data);
     size_t bytes_written_total = 0;
@@ -287,7 +288,8 @@ ssize_t ClientUsbTransport::Write(const void* data, size_t len) {
         auto bytes_to_write = std::min(len - bytes_written_total, kFbFfsNumBufs * kFbFfsBufSize);
         auto bytes_written_now = handle_->write(handle_.get(), char_data, bytes_to_write);
         if (bytes_written_now < 0) {
-            return bytes_written_total == 0 ? -1 : bytes_written_total;
+            if (bytes_written_total > 0) return bytes_written_total;
+            return ErrnoError() << "ClientUsbTransport: write failed";
         }
         bytes_written_total += bytes_written_now;
         char_data += bytes_written_now;
@@ -298,14 +300,11 @@ ssize_t ClientUsbTransport::Write(const void* data, size_t len) {
     return bytes_written_total;
 }
 
-int ClientUsbTransport::Close() {
+void ClientUsbTransport::Close() {
     if (handle_ == nullptr) {
-        return -1;
+        return;
     }
     CloseFunctionFs(handle_.get());
-    return 0;
 }
 
-int ClientUsbTransport::Reset() {
-    return 0;
-}
+void ClientUsbTransport::Reset() {}

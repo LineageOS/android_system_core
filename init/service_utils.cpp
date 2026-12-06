@@ -27,7 +27,6 @@
 #include <android-base/file.h>
 #include <android-base/logging.h>
 #include <android-base/properties.h>
-#include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <cutils/android_get_control_file.h>
 #include <cutils/sockets.h>
@@ -39,7 +38,7 @@
 
 using android::base::GetProperty;
 using android::base::StartsWith;
-using android::base::StringPrintf;
+using android::base::StrCat;
 using android::base::unique_fd;
 using android::base::WriteStringToFile;
 
@@ -198,7 +197,7 @@ Result<Descriptor> SocketDescriptor::Create(const std::string& global_context) c
     const auto& socket_context = context.empty() ? global_context : context;
     auto result = CreateSocket(name, type | SOCK_CLOEXEC, passcred, listen, perm, uid, gid,
                                socket_context);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         return result.error();
     }
 
@@ -226,7 +225,7 @@ Result<Descriptor> FileDescriptor::Create() const {
 Result<void> EnterNamespaces(const NamespaceInfo& info, const std::string& name,
                              std::optional<MountNamespace> override_mount_namespace) {
     for (const auto& [nstype, path] : info.namespaces_to_enter) {
-        if (auto result = EnterNamespace(nstype, path.c_str()); !result.ok()) {
+        if (auto result = EnterNamespace(nstype, path.c_str()); !result.has_value()) {
             return result;
         }
     }
@@ -234,7 +233,7 @@ Result<void> EnterNamespaces(const NamespaceInfo& info, const std::string& name,
 #if defined(__ANDROID__)
     if (override_mount_namespace.has_value()) {
         if (auto result = SwitchToMountNamespaceIfNeeded(override_mount_namespace.value());
-            !result.ok()) {
+            !result.has_value()) {
             return result;
         }
     }
@@ -245,14 +244,14 @@ Result<void> EnterNamespaces(const NamespaceInfo& info, const std::string& name,
         bool remount_sys =
                 std::any_of(info.namespaces_to_enter.begin(), info.namespaces_to_enter.end(),
                             [](const auto& entry) { return entry.first == CLONE_NEWNET; });
-        if (auto result = SetUpMountNamespace(remount_proc, remount_sys); !result.ok()) {
+        if (auto result = SetUpMountNamespace(remount_proc, remount_sys); !result.has_value()) {
             return result;
         }
     }
 
     if (info.flags & CLONE_NEWPID) {
         // This will fork again to run an init process inside the PID namespace.
-        if (auto result = SetUpPidNamespace(name.c_str()); !result.ok()) {
+        if (auto result = SetUpPidNamespace(name.c_str()); !result.has_value()) {
             return result;
         }
     }
@@ -343,8 +342,7 @@ Result<void> WritePidToFiles(std::vector<std::string>* files) {
                 if (default_cpuset.back() != '/') {
                     default_cpuset.push_back('/');
                 }
-                files->push_back(
-                        StringPrintf("%s%stasks", cpuset_path.c_str(), default_cpuset.c_str()));
+                files->push_back(StrCat(cpuset_path, default_cpuset, "tasks"));
             }
         }
     } else {

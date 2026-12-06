@@ -19,8 +19,8 @@
 
 #include <vector>
 
-#include <android-base/parseint.h>
 #include <android-base/parsedouble.h>
+#include <android-base/parseint.h>
 #include <binder/IBinder.h>
 #include <binder/IInterface.h>
 
@@ -30,8 +30,8 @@
 #include <private/android_filesystem_config.h>
 
 #include <storaged.h>
-#include <storaged_utils.h>
 #include <storaged_service.h>
+#include <storaged_utils.h>
 
 using namespace std;
 using namespace android::base;
@@ -46,10 +46,10 @@ status_t StoragedService::start() {
 void StoragedService::dumpUidRecords(int fd, const vector<uid_record>& entries) {
     map<string, io_usage> merged_entries = merge_io_usage(entries);
     for (const auto& rec : merged_entries) {
-        dprintf(fd, "%s %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64
-                " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
-                rec.first.c_str(),
-                rec.second.bytes[READ][FOREGROUND][CHARGER_OFF],
+        dprintf(fd,
+                "%s %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64
+                " %" PRIu64 " %" PRIu64 "\n",
+                rec.first.c_str(), rec.second.bytes[READ][FOREGROUND][CHARGER_OFF],
                 rec.second.bytes[WRITE][FOREGROUND][CHARGER_OFF],
                 rec.second.bytes[READ][BACKGROUND][CHARGER_OFF],
                 rec.second.bytes[WRITE][BACKGROUND][CHARGER_OFF],
@@ -63,8 +63,9 @@ void StoragedService::dumpUidRecords(int fd, const vector<uid_record>& entries) 
 void StoragedService::dumpUidRecordsDebug(int fd, const vector<uid_record>& entries) {
     for (const auto& record : entries) {
         const io_usage& uid_usage = record.ios.uid_ios;
-        dprintf(fd, "%s_%d %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64
-                " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
+        dprintf(fd,
+                "%s_%d %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64
+                " %" PRIu64 " %" PRIu64 "\n",
                 record.name.c_str(), record.ios.user_id,
                 uid_usage.bytes[READ][FOREGROUND][CHARGER_OFF],
                 uid_usage.bytes[WRITE][FOREGROUND][CHARGER_OFF],
@@ -78,10 +79,10 @@ void StoragedService::dumpUidRecordsDebug(int fd, const vector<uid_record>& entr
         for (const auto& task_it : record.ios.task_ios) {
             const io_usage& task_usage = task_it.second;
             const string& comm = task_it.first;
-            dprintf(fd, "-> %s %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64
-                    " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
-                    comm.c_str(),
-                    task_usage.bytes[READ][FOREGROUND][CHARGER_OFF],
+            dprintf(fd,
+                    "-> %s %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64
+                    " %" PRIu64 " %" PRIu64 "\n",
+                    comm.c_str(), task_usage.bytes[READ][FOREGROUND][CHARGER_OFF],
                     task_usage.bytes[WRITE][FOREGROUND][CHARGER_OFF],
                     task_usage.bytes[READ][BACKGROUND][CHARGER_OFF],
                     task_usage.bytes[WRITE][BACKGROUND][CHARGER_OFF],
@@ -98,8 +99,7 @@ status_t StoragedService::dump(int fd, const Vector<String16>& args) {
     const int pid = self->getCallingPid();
     const int uid = self->getCallingUid();
     if ((uid != AID_SHELL) &&
-        !PermissionCache::checkPermission(
-                String16("android.permission.DUMP"), pid, uid)) {
+        !PermissionCache::checkPermission(String16("android.permission.DUMP"), pid, uid)) {
         return PERMISSION_DENIED;
     }
 
@@ -111,24 +111,18 @@ status_t StoragedService::dump(int fd, const Vector<String16>& args) {
     for (size_t i = 0; i < args.size(); i++) {
         const auto& arg = args[i];
         if (arg == String16("--hours")) {
-            if (++i >= args.size())
-                break;
-            if(!ParseDouble(String8(args[i]).c_str(), &hours))
-                return BAD_VALUE;
+            if (++i >= args.size()) break;
+            if (!ParseDouble(String8(args[i]).c_str(), &hours)) return BAD_VALUE;
             continue;
         }
         if (arg == String16("--time_window")) {
-            if (++i >= args.size())
-                break;
-            if(!ParseInt(String8(args[i]).c_str(), &time_window))
-                return BAD_VALUE;
+            if (++i >= args.size()) break;
+            if (!ParseInt(String8(args[i]).c_str(), &time_window)) return BAD_VALUE;
             continue;
         }
         if (arg == String16("--threshold")) {
-            if (++i >= args.size())
-                break;
-            if(!ParseUint(String8(args[i]).c_str(), &threshold))
-                return BAD_VALUE;
+            if (++i >= args.size()) break;
+            if (!ParseUint(String8(args[i]).c_str(), &threshold)) return BAD_VALUE;
             continue;
         }
         if (arg == String16("--force")) {
@@ -143,7 +137,7 @@ status_t StoragedService::dump(int fd, const Vector<String16>& args) {
 
     uint64_t last_ts = 0;
     map<uint64_t, struct uid_records> records =
-                storaged_sp->get_uid_records(hours, threshold, force_report);
+            storaged_sp->get_uid_records(hours, threshold, force_report);
     for (const auto& it : records) {
         if (last_ts != it.second.start_ts) {
             dprintf(fd, "%" PRIu64, it.second.start_ts);
@@ -194,18 +188,12 @@ binder::Status StoragedPrivateService::dumpUids(
     unordered_map<uint32_t, uid_info> uids_m = storaged_sp->get_uids();
 
     for (const auto& it : uids_m) {
-        UidInfo uinfo;
-        uinfo.uid = it.second.uid;
-        uinfo.name = it.second.name;
-        uinfo.tasks = it.second.tasks;
-        memcpy(&uinfo.io, &it.second.io, sizeof(uinfo.io));
-        _aidl_return->push_back(uinfo);
+        _aidl_return->push_back(it.second);
     }
     return binder::Status::ok();
 }
 
-binder::Status StoragedPrivateService::dumpPerfHistory(
-        vector<int32_t>* _aidl_return) {
+binder::Status StoragedPrivateService::dumpPerfHistory(vector<int32_t>* _aidl_return) {
     *_aidl_return = storaged_sp->get_perf_history();
     return binder::Status::ok();
 }

@@ -33,7 +33,7 @@ bool Modprobe::Insmod(const std::string& path_name, const std::string& parameter
 
     std::lock_guard guard(module_loaded_lock_);
 
-    if (res.ok()) {
+    if (res.has_value()) {
         module_count_++;
         module_loaded_paths_.emplace(path_name);
         module_loaded_.emplace(canonical_name);

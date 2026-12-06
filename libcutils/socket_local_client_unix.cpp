@@ -149,7 +149,8 @@ error:
 }
 
 int socket_local_client_timeout(const char* name, int namespaceId, int type, int timeout_ms) {
-    unique_fd s(socket(AF_LOCAL, type, 0));
+    // Set CLOEXEC to avoid leaking file descriptors to child processes
+    unique_fd s(toggle_O_CLOEXEC(socket(AF_LOCAL, type, 0)));
     if (s < 0) {
         return -1;
     }
@@ -215,7 +216,8 @@ int socket_local_client_timeout(const char* name, int namespaceId, int type, int
 int socket_local_client(const char *name, int namespaceId, int type)
 {
     int s;
-    s = socket(AF_LOCAL, type, 0);
+    // Set CLOEXEC to avoid leaking file descriptors to child processes
+    s = toggle_O_CLOEXEC(socket(AF_LOCAL, type, 0));
     if (s < 0) return -1;
     if ( 0 > socket_local_client_connect(s, name, namespaceId, type)) {
         close(s);

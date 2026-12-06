@@ -36,20 +36,21 @@ namespace android {
 // ---------------------------------------------------------------------------
 
 template <size_t N>
-class StaticString16;
+class String16StaticStorage;
 
 // DO NOT USE: please use std::u16string
 
 //! This is a string holding UTF-16 characters.
 class String16
 {
-public:
-                                String16();
-                                String16(const String16& o);
-                                String16(String16&& o) noexcept;
-                                String16(const String16& o,
-                                         size_t len,
-                                         size_t begin=0);
+    template <size_t N>
+    friend class String16StaticStorage;
+
+  public:
+    String16();
+    String16(const String16& o);
+    String16(String16&& o) noexcept;
+    String16(const String16& o, size_t len, size_t begin = 0);
     explicit                    String16(const char16_t* o);
     explicit                    String16(const char16_t* o, size_t len);
     explicit                    String16(const String8& o);
@@ -156,7 +157,7 @@ public:
 
     const char16_t* mString;
 
-protected:
+  private:
     /*
      * Data structure used to allocate static storage for static String16.
      *
@@ -168,7 +169,7 @@ protected:
     template <size_t N>
     struct StaticData {
         // The high bit of 'size' is used as a flag.
-        static_assert(N - 1 < kIsSharedBufferAllocated, "StaticString16 too long!");
+        static_assert(N - 1 < kIsSharedBufferAllocated, "static String16 too long!");
         constexpr StaticData() : size(N - 1), data{0} {}
         const uint32_t size;
         char16_t data[N];
@@ -189,8 +190,9 @@ protected:
         return r;
     }
 
+  public:
     template <size_t N>
-    explicit constexpr String16(const StaticData<N>& s) : mString(s.data) {}
+    explicit constexpr String16(const String16StaticStorage<N>& s) : mString(s.mData.data) {}
 
 // These symbols are for potential backward compatibility with prebuilts. To be removed.
 #ifdef ENABLE_STRING16_OBSOLETE_METHODS
@@ -213,38 +215,36 @@ static inline std::ostream& operator<<(std::ostream& os, const String16& str) {
 // ---------------------------------------------------------------------------
 
 /*
- * A StaticString16 object is a specialized String16 object.  Instead of holding
- * the string data in a ref counted SharedBuffer object, it holds data in a
- * buffer within StaticString16 itself.  Note that this buffer is NOT ref
- * counted and is assumed to be available for as long as there is at least a
- * String16 object using it.  Therefore, one must be extra careful to NEVER
- * assign a StaticString16 to a String16 that outlives the StaticString16
- * object.
+ * String16StaticStorage is a class that allows creating String16 objects at compile time.
+ * It does not inherit from String16, so it doesn't trigger dynamic initialization.
  *
- * THE SAFEST APPROACH IS TO USE StaticString16 ONLY AS GLOBAL VARIABLES.
+ * It is memory layout compatible with String16's StaticData assumption.
  *
- * A StaticString16 SHOULD NEVER APPEAR IN APIs.  USE String16 INSTEAD.
+ * USE ONLY AS GLOBAL VARIABLES to avoid lifetime issues.
  */
 template <size_t N>
-class StaticString16 : public String16 {
-public:
-    constexpr StaticString16(const char16_t (&s)[N]) : String16(mData), mData(makeStaticData(s)) {}
+class String16StaticStorage {
+    friend class String16;
 
-    constexpr StaticString16(const StaticString16<N>& other)
-        : String16(mData), mData(other.mData) {}
+  public:
+    constexpr String16StaticStorage(const char16_t (&s)[N]) : mData(String16::makeStaticData(s)) {}
 
-    constexpr StaticString16(const StaticString16<N>&&) = delete;
-
-    // There is no reason why one would want to 'new' a StaticString16.  Delete
-    // it to discourage misuse.
+    // Discourage heap allocation
     static void* operator new(std::size_t) = delete;
+    static void* operator new[](std::size_t) = delete;
 
-private:
-    const StaticData<N> mData;
+    // Discourage copying the wrapper itself
+    String16StaticStorage(const String16StaticStorage&) = delete;
+    String16StaticStorage& operator=(const String16StaticStorage&) = delete;
+    String16StaticStorage(String16StaticStorage&&) = delete;
+    String16StaticStorage& operator=(String16StaticStorage&&) = delete;
+
+  private:
+    const String16::StaticData<N> mData;
 };
 
 template <typename F>
-StaticString16(const F&)->StaticString16<sizeof(F) / sizeof(char16_t)>;
+String16StaticStorage(const F&) -> String16StaticStorage<sizeof(F) / sizeof(char16_t)>;
 
 // ---------------------------------------------------------------------------
 // No user servicable parts below.

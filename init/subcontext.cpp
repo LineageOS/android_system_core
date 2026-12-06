@@ -87,13 +87,13 @@ void SubcontextProcess::RunCommand(const SubcontextCommand::ExecuteCommand& exec
 
     auto map_result = function_map_->Find(args);
     Result<void> result;
-    if (!map_result.ok()) {
+    if (!map_result.has_value()) {
         result = Error() << "Cannot find command: " << map_result.error();
     } else {
         result = RunBuiltinFunction(map_result->function, args, context_);
     }
 
-    if (result.ok()) {
+    if (result.has_value()) {
         reply->set_success(true);
     } else {
         auto* failure = reply->mutable_failure();
@@ -106,7 +106,7 @@ void SubcontextProcess::ExpandArgs(const SubcontextCommand::ExpandArgsCommand& e
                                    SubcontextReply* reply) const {
     for (const auto& arg : expand_args_command.args()) {
         auto expanded_arg = ExpandProps(arg);
-        if (!expanded_arg.ok()) {
+        if (!expanded_arg.has_value()) {
             auto* failure = reply->mutable_failure();
             failure->set_error_string(expanded_arg.error().message());
             failure->set_error_errno(0);
@@ -132,7 +132,7 @@ void SubcontextProcess::MainLoop() {
         }
 
         auto init_message = ReadMessage(init_fd_);
-        if (!init_message.ok()) {
+        if (!init_message.has_value()) {
             if (init_message.error().code() == 0) {
                 // If the init file descriptor was closed, let's exit quietly. If
                 // this was accidental, init will restart us. If init died, this
@@ -167,7 +167,7 @@ void SubcontextProcess::MainLoop() {
             shutdown_command.clear();
         }
 
-        if (auto result = SendMessage(init_fd_, reply); !result.ok()) {
+        if (auto result = SendMessage(init_fd_, reply); !result.has_value()) {
             LOG(FATAL) << "Failed to send message to init: " << result.error();
         }
     }
@@ -223,7 +223,7 @@ void Subcontext::Fork() {
 #if defined(__ANDROID__)
         // subcontext init runs in "default" mount namespace
         // so that it can access /apex/*
-        if (auto result = SwitchToMountNamespaceIfNeeded(NS_DEFAULT); !result.ok()) {
+        if (auto result = SwitchToMountNamespaceIfNeeded(NS_DEFAULT); !result.has_value()) {
             LOG(FATAL) << "Could not switch to \"default\" mount namespace: " << result.error();
         }
 #endif
@@ -273,13 +273,13 @@ void Subcontext::SetApexList(std::vector<std::string>&& apex_list) {
 }
 
 Result<SubcontextReply> Subcontext::TransmitMessage(const SubcontextCommand& subcontext_command) {
-    if (auto result = SendMessage(socket_.get(), subcontext_command); !result.ok()) {
+    if (auto result = SendMessage(socket_.get(), subcontext_command); !result.has_value()) {
         Restart();
         return ErrnoError() << "Failed to send message to subcontext";
     }
 
     auto subcontext_message = ReadMessage(socket_.get());
-    if (!subcontext_message.ok()) {
+    if (!subcontext_message.has_value()) {
         Restart();
         return Error() << "Failed to receive result from subcontext: " << subcontext_message.error();
     }
@@ -304,7 +304,7 @@ Result<void> Subcontext::Execute(const std::vector<std::string>& args) {
         RepeatedPtrFieldBackInserter(subcontext_command.mutable_execute_command()->mutable_args()));
 
     auto subcontext_reply = TransmitMessage(subcontext_command);
-    if (!subcontext_reply.ok()) {
+    if (!subcontext_reply.has_value()) {
         return subcontext_reply.error();
     }
 
@@ -328,7 +328,7 @@ Result<std::vector<std::string>> Subcontext::ExpandArgs(const std::vector<std::s
                   subcontext_command.mutable_expand_args_command()->mutable_args()));
 
     auto subcontext_reply = TransmitMessage(subcontext_command);
-    if (!subcontext_reply.ok()) {
+    if (!subcontext_reply.has_value()) {
         return subcontext_reply.error();
     }
 

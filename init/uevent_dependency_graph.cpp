@@ -73,31 +73,27 @@ std::optional<UeventDependencyGraph::seqnum_t> UeventDependencyGraph::FindDepend
 }
 
 void UeventDependencyGraph::Add(Uevent uevent) {
-    bool should_wake_thread = false;
-    {
-        std::lock_guard<std::mutex> lock(graph_lock_);
-        std::optional<UeventDependencyGraph::seqnum_t> dependency = FindDependency(uevent);
-        if (dependency) {
-            dependencies_.emplace(dependency.value(), uevent.seqnum);
-        } else {
-            dependency_free_events_.emplace(uevent.seqnum);
-            should_wake_thread = true;
-        }
-        event_paths_.emplace(uevent.path, uevent.seqnum);
-        events_.emplace(uevent.seqnum, std::move(uevent));
+    std::lock_guard<std::mutex> lock(graph_lock_);
+    std::optional<UeventDependencyGraph::seqnum_t> dependency = FindDependency(uevent);
+    if (dependency) {
+        dependencies_.emplace(dependency.value(), uevent.seqnum);
+    } else {
+        dependency_free_events_.emplace(uevent.seqnum);
     }
-    if (should_wake_thread) {
-        graph_condvar_.notify_one();
-    }
+    event_paths_.emplace(uevent.path, uevent.seqnum);
+    events_.emplace(uevent.seqnum, std::move(uevent));
 }
 
 std::optional<Uevent> UeventDependencyGraph::PopDependencyFreeEventWithoutLock() {
-    if (dependency_free_events_.empty()) {
-        return std::nullopt;
+    while (!dependency_free_events_.empty()) {
+        auto seqnum = dependency_free_events_.front();
+        dependency_free_events_.pop();
+        auto it = events_.find(seqnum);
+        if (it != events_.end()) {
+            return it->second;
+        }
     }
-    auto seqnum = dependency_free_events_.front();
-    dependency_free_events_.pop();
-    return events_.find(seqnum)->second;
+    return std::nullopt;
 }
 
 std::optional<Uevent> UeventDependencyGraph::PopDependencyFreeEvent() {
@@ -105,36 +101,20 @@ std::optional<Uevent> UeventDependencyGraph::PopDependencyFreeEvent() {
     return PopDependencyFreeEventWithoutLock();
 }
 
-Uevent UeventDependencyGraph::WaitDependencyFreeEvent() {
-    std::unique_lock<std::mutex> lock(graph_lock_);
-    // Assertion is required to make thread safety annotations work well with a unique_lock
-    base::ScopedLockAssertion mutex_lock_assertion(graph_lock_);
-
-    if (dependency_free_events_.empty()) {
-        graph_condvar_.wait(lock, [this] {
-            base::ScopedLockAssertion mutex_lock_assertion(graph_lock_);
-            return !dependency_free_events_.empty();
-        });
-    }
-
-    return PopDependencyFreeEventWithoutLock().value();
-}
-
 void UeventDependencyGraph::MarkEventCompleted(seqnum_t seqnum) {
-    bool should_wake_thread = false;
-    {
-        std::lock_guard<std::mutex> lock(graph_lock_);
-        auto dependency = dependencies_.equal_range(seqnum);
-        for (auto it = dependency.first; it != dependency.second; ++it) {
-            dependency_free_events_.emplace(it->second);
-            should_wake_thread = true;
-        }
-        dependencies_.erase(dependency.first, dependency.second);
-        event_paths_.erase({events_.find(seqnum)->second.path, seqnum});
-        events_.erase(seqnum);
+    std::lock_guard<std::mutex> lock(graph_lock_);
+    auto dependency = dependencies_.equal_range(seqnum);
+    for (auto it = dependency.first; it != dependency.second; ++it) {
+        dependency_free_events_.emplace(it->second);
     }
-    if (should_wake_thread) {
-        graph_condvar_.notify_one();
+    dependencies_.erase(dependency.first, dependency.second);
+
+    auto it = events_.find(seqnum);
+    if (it != events_.end()) {
+        event_paths_.erase({it->second.path, seqnum});
+        events_.erase(it);
+    } else {
+        LOG(ERROR) << "MarkEventCompleted called with unknown sequence number: " << seqnum;
     }
 }
 

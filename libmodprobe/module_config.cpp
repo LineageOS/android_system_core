@@ -254,7 +254,7 @@ bool ModuleConfig::ParseDynOptionsCallback(const std::vector<std::string>& args)
     // empty map.
     std::unordered_map<std::string, std::string> envs_map;
     auto result = RunExternalHandler(handler_with_args, pwd->pw_uid, 0, envs_map);
-    if (!result.ok()) {
+    if (!result.has_value()) {
         LOG(ERROR) << "External module handler failed: " << result.error();
         return false;
     }

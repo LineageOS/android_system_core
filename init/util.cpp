@@ -454,14 +454,14 @@ Result<MkdirOptions> ParseMkdir(const std::vector<std::string>& args) {
                 break;
             case 3:
                 uid = DecodeUid(args[3]);
-                if (!uid.ok()) {
+                if (!uid.has_value()) {
                     return Error()
                            << "Unable to decode UID for '" << args[3] << "': " << uid.error();
                 }
                 break;
             case 4:
                 gid = DecodeUid(args[4]);
-                if (!gid.ok()) {
+                if (!gid.has_value()) {
                     return Error()
                            << "Unable to decode GID for '" << args[4] << "': " << gid.error();
                 }
@@ -672,6 +672,12 @@ void InitKernelLogging(char** argv) {
 
 bool IsRecoveryMode() {
     return access("/system/bin/recovery", F_OK) == 0;
+}
+
+// Mechanics to override bootloder config for force normalboot
+bool ShouldOverrideForceNormalBoot(const std::string& cmdline, const std::string& bootconfig) {
+    return bootconfig.find("androidboot.override_force_normal_boot = \"1\"") != std::string::npos ||
+           cmdline.find("androidboot.override_force_normal_boot=1") != std::string::npos;
 }
 
 // Check if default mount namespace is ready to be used with APEX modules

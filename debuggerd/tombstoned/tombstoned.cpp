@@ -21,10 +21,8 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#include <array>
 #include <deque>
 #include <string>
-#include <unordered_map>
 #include <utility>
 
 #include <event2/event.h>

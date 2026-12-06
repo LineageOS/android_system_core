@@ -37,7 +37,7 @@ pub(crate) mod mem;
 use std::{
     boxed::Box,
     collections::HashSet,
-    fs::{create_dir, read_to_string, rename, File, OpenOptions},
+    fs::{File, OpenOptions, create_dir, read_to_string, rename},
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     string::ToString,
@@ -129,6 +129,33 @@ pub(crate) struct TracerConfigs {
     trace_files: Vec<TraceEventFile>,
     pub exclude_mount_prefix: Vec<String>,
     pub include_mount_prefix: Vec<String>,
+    #[serde(default)]
+    pub tracing_instance: Option<String>,
+}
+
+impl Drop for TracerConfigs {
+    fn drop(&mut self) {
+        self.trace_files.clear();
+        if self.tracing_instance.is_some() {
+            // In kernel tracefs, rmdir (std::fs::remove_dir) removes the entire instance cleanly,
+            // whereas remove_dir_all fails attempting to unlink individual synthetic kernel files.
+            // In unit tests on regular disk storage, we use remove_dir_all to delete directories.
+            #[cfg(not(test))]
+            let res = std::fs::remove_dir(&self.trace_base_path);
+            #[cfg(test)]
+            let res = std::fs::remove_dir_all(&self.trace_base_path);
+
+            if let Err(e) = res {
+                error!(
+                    "Failed to remove tracing instance directory {:?}: {}",
+                    self.trace_base_path, e
+                );
+                return;
+            }
+
+            info!("Closed tracing instance directory {:?}", self.trace_base_path);
+        }
+    }
 }
 
 impl TracerConfigs {
@@ -147,7 +174,7 @@ impl TracerConfigs {
         static TRACE_BUFFER_SIZE_FILE: &str = "buffer_size_kb";
 
         let trace_mount_point = trace_mount_point.unwrap_or_else(|| TRACE_MOUNT_POINT.to_owned());
-        let trace_base_path = if let Some(instance) = tracing_instance {
+        let trace_base_path = if let Some(instance) = &tracing_instance {
             Path::new(&trace_mount_point).join("instances").join(instance)
         } else {
             Path::new(&trace_mount_point).to_owned()
@@ -178,6 +205,7 @@ impl TracerConfigs {
             trace_files: vec![],
             exclude_mount_prefix,
             include_mount_prefix,
+            tracing_instance,
         };
 
         match tracer_type {
@@ -389,7 +417,7 @@ pub(crate) mod tests {
     use std::alloc::Layout;
     use std::borrow::ToOwned;
     use std::convert::TryInto;
-    use std::fs::{create_dir_all, OpenOptions};
+    use std::fs::{OpenOptions, create_dir_all};
     use std::io::Read;
     use std::io::Seek;
     use std::io::Write;
@@ -406,7 +434,7 @@ pub(crate) mod tests {
     use nix::sys::stat::{major, minor};
     use nix::unistd::pipe;
     use rand::distr::Alphanumeric;
-    use rand::Rng;
+    use rand::prelude::*;
     use tempfile::NamedTempFile;
 
     use super::*;
@@ -446,11 +474,7 @@ pub(crate) mod tests {
         );
 
         let mount_point = env::temp_dir().join(
-            rand::thread_rng()
-                .sample_iter(&Alphanumeric)
-                .take(10)
-                .map(char::from)
-                .collect::<String>(),
+            rand::rng().sample_iter(&Alphanumeric).take(10).map(char::from).collect::<String>(),
         );
 
         let mut base_path = Path::new(&mount_point).to_owned();
@@ -548,39 +572,43 @@ pub(crate) mod tests {
     #[test]
     fn test_configs_setup_without_instances() {
         let mount_point = setup_trace_mount_point(true, false, None);
-        assert!(TracerConfigs::new(
-            Some(10),
-            true,
-            TracerType::Mem,
-            Some(mount_point.to_str().unwrap().to_owned()),
-            None,
-            vec![],
-            vec![],
-        )
-        .is_ok());
+        assert!(
+            TracerConfigs::new(
+                Some(10),
+                true,
+                TracerType::Mem,
+                Some(mount_point.to_str().unwrap().to_owned()),
+                None,
+                vec![],
+                vec![],
+            )
+            .is_ok()
+        );
     }
 
     #[test]
     fn test_configs_setup_with_instances() {
         let mount_point = setup_trace_mount_point(true, true, Some("my_instance".to_owned()));
-        assert!(TracerConfigs::new(
-            Some(10),
-            true,
-            TracerType::Mem,
-            Some(mount_point.to_str().unwrap().to_owned()),
-            Some("my_instance".to_owned()),
-            vec![],
-            vec![],
-        )
-        .is_ok())
+        let instance_dir = mount_point.join("instances").join("my_instance");
+        assert!(instance_dir.exists());
+        {
+            let _configs = TracerConfigs::new(
+                Some(10),
+                true,
+                TracerType::Mem,
+                Some(mount_point.to_str().unwrap().to_owned()),
+                Some("my_instance".to_owned()),
+                vec![],
+                vec![],
+            )
+            .unwrap();
+        }
+        assert!(!instance_dir.exists());
     }
 
     pub(crate) fn setup_test_dir() -> PathBuf {
-        let test_base_dir: String = rand::thread_rng()
-            .sample_iter(&rand::distr::Alphanumeric)
-            .take(7)
-            .map(char::from)
-            .collect();
+        let test_base_dir: String =
+            rand::rng().sample_iter(&rand::distr::Alphanumeric).take(7).map(char::from).collect();
         let test_base_dir = format!(
             "{}/test/{}",
             std::fs::read_link("/proc/self/exe").unwrap().parent().unwrap().to_str().unwrap(),

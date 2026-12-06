@@ -1,4 +1,12 @@
 {
+  "presubmit": [
+    {
+      "name": "libprocessgroup_rust_test"
+    },
+    {
+      "name": "CtsMemoryBudgetManagerTestCases"
+    }
+  ],
   "presubmit-large": [
     {
       "name": "StagedRollbackTest"

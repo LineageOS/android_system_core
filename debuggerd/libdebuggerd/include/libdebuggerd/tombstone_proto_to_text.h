@@ -16,13 +16,43 @@
 
 #pragma once
 
+#include <unistd.h>
+
 #include <functional>
 #include <string>
 
 class BacktraceFrame;
+class FD;
 class Tombstone;
+class Thread;
+enum Architecture : int;
 
-bool tombstone_proto_to_text(const Tombstone& tombstone,
-                             std::function<void(const std::string& line, bool should_log)> callback,
-                             std::function<void(const BacktraceFrame& frame)> symbolize,
-                             bool display_sp = false);
+namespace tombstone_proto_to_text {
+// Returns the full text of the tombstone in string format.
+std::string get_text(const Tombstone& tombstone,
+                     std::function<std::string(const BacktraceFrame& frame)> symbolize,
+                     bool display_sp = false);
+
+// The following functions are used to print specific sections of the tombstone.
+std::string get_header(const Tombstone& tombstone);
+std::string get_signal_info(const Tombstone& tombstone);
+std::string get_registers(Architecture arch, const Thread& thread);
+std::string get_backtrace(const Tombstone& tombstone,
+                          std::function<std::string(const BacktraceFrame& frame)> symbolize,
+                          bool display_sp = false);
+std::string get_registers_stack(const Tombstone& tombstone);
+std::string get_memory_maps(const Tombstone& tombstone);
+std::string get_open_files(const Tombstone& tombstone);
+std::string print_open_files(const FD& fd);
+std::string get_logs(const Tombstone& tombstone, int tail = 0);
+
+std::string get_main_thread_summary(
+    std::function<std::string(const BacktraceFrame& frame)> symbolize, const Tombstone& tombstone,
+    const Thread& thread, bool display_sp = false);
+std::string get_main_thread_details(const Tombstone& tombstone, const Thread& thread);
+std::string print_thread(std::function<std::string(const BacktraceFrame& frame)> symbolize,
+                         const Tombstone& tombstone, const Thread& thread, bool display_sp = false);
+std::string print_guest_thread(std::function<std::string(const BacktraceFrame& frame)> symbolize,
+                               const Tombstone& tombstone, const Thread& guest_thread, pid_t tid,
+                               bool display_sp = false);
+}  // namespace tombstone_proto_to_text

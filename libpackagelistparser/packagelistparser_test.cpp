@@ -33,7 +33,11 @@ TEST(packagelistparser, smoke) {
       "com.test.a2 10011 0 /data/user/0/com.test.a2 media:privapp:targetSdkVersion=30 "
       "2001,1065,1023,3003,3007,1024\n"
       // The two new fields (profileable flag and version code).
-      "com.test.a3 10022 0 /data/user/0/com.test.a3 selabel:blah none 1 123\n",
+      "com.test.a3 10022 0 /data/user/0/com.test.a3 selabel:blah none 1 123 1\n"
+      // Profileable by platform.
+      "com.test.a4 10023 0 /data/user/0/com.test.a4 selabel:blah none 0 124 1\n"
+      // Not profileable by platform explicitly.
+      "com.test.a5 10024 0 /data/user/0/com.test.a5 selabel:blah none 0 125 0\n",
       tf.path);
 
   std::vector<pkg_info*> packages;
@@ -45,7 +49,7 @@ TEST(packagelistparser, smoke) {
       },
       &packages);
 
-  ASSERT_EQ(4U, packages.size());
+  ASSERT_EQ(6U, packages.size());
 
   ASSERT_STREQ("com.test.a0", packages[0]->name);
   ASSERT_EQ(10014, packages[0]->uid);
@@ -53,8 +57,8 @@ TEST(packagelistparser, smoke) {
   ASSERT_STREQ("/data/user/0/com.test.a0", packages[0]->data_dir);
   ASSERT_STREQ("platform:privapp:targetSdkVersion=19", packages[0]->seinfo);
   ASSERT_EQ(0U, packages[0]->gids.cnt);
-  ASSERT_FALSE(packages[0]->profileable_from_shell);
   ASSERT_EQ(0, packages[0]->version_code);
+  ASSERT_EQ(PKG_PROFILEABLE_NONE, packages[0]->profileable);
 
   ASSERT_STREQ("com.test.a1", packages[1]->name);
   ASSERT_EQ(10007, packages[1]->uid);
@@ -63,8 +67,8 @@ TEST(packagelistparser, smoke) {
   ASSERT_STREQ("platform:privapp:targetSdkVersion=21", packages[1]->seinfo);
   ASSERT_EQ(1U, packages[1]->gids.cnt);
   ASSERT_EQ(1023U, packages[1]->gids.gids[0]);
-  ASSERT_FALSE(packages[0]->profileable_from_shell);
-  ASSERT_EQ(0, packages[0]->version_code);
+  ASSERT_EQ(0, packages[1]->version_code);
+  ASSERT_EQ(PKG_PROFILEABLE_NONE, packages[1]->profileable);
 
   ASSERT_STREQ("com.test.a2", packages[2]->name);
   ASSERT_EQ(10011, packages[2]->uid);
@@ -74,8 +78,8 @@ TEST(packagelistparser, smoke) {
   ASSERT_EQ(6U, packages[2]->gids.cnt);
   ASSERT_EQ(2001U, packages[2]->gids.gids[0]);
   ASSERT_EQ(1024U, packages[2]->gids.gids[5]);
-  ASSERT_FALSE(packages[0]->profileable_from_shell);
-  ASSERT_EQ(0, packages[0]->version_code);
+  ASSERT_EQ(0, packages[2]->version_code);
+  ASSERT_EQ(PKG_PROFILEABLE_NONE, packages[2]->profileable);
 
   ASSERT_STREQ("com.test.a3", packages[3]->name);
   ASSERT_EQ(10022, packages[3]->uid);
@@ -83,8 +87,26 @@ TEST(packagelistparser, smoke) {
   ASSERT_STREQ("/data/user/0/com.test.a3", packages[3]->data_dir);
   ASSERT_STREQ("selabel:blah", packages[3]->seinfo);
   ASSERT_EQ(0U, packages[3]->gids.cnt);
-  ASSERT_TRUE(packages[3]->profileable_from_shell);
+  ASSERT_EQ(PKG_PROFILEABLE_FROM_SHELL, packages[3]->profileable);
   ASSERT_EQ(123, packages[3]->version_code);
+
+  ASSERT_STREQ("com.test.a4", packages[4]->name);
+  ASSERT_EQ(10023, packages[4]->uid);
+  ASSERT_FALSE(packages[4]->debuggable);
+  ASSERT_STREQ("/data/user/0/com.test.a4", packages[4]->data_dir);
+  ASSERT_STREQ("selabel:blah", packages[4]->seinfo);
+  ASSERT_EQ(0U, packages[4]->gids.cnt);
+  ASSERT_EQ(PKG_PROFILEABLE, packages[4]->profileable);
+  ASSERT_EQ(124, packages[4]->version_code);
+
+  ASSERT_STREQ("com.test.a5", packages[5]->name);
+  ASSERT_EQ(10024, packages[5]->uid);
+  ASSERT_FALSE(packages[5]->debuggable);
+  ASSERT_STREQ("/data/user/0/com.test.a5", packages[5]->data_dir);
+  ASSERT_STREQ("selabel:blah", packages[5]->seinfo);
+  ASSERT_EQ(0U, packages[5]->gids.cnt);
+  ASSERT_EQ(PKG_PROFILEABLE_NONE, packages[5]->profileable);
+  ASSERT_EQ(125, packages[5]->version_code);
 
   for (auto& package : packages) packagelist_free(package);
 }

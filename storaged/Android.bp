@@ -35,6 +35,7 @@ cc_defaults {
         "libutils",
         "libz",
         "packagemanager_aidl-cpp",
+        "storaged_aidl_interface-cpp",
     ],
 
     static_libs: [
@@ -56,12 +57,6 @@ cc_library_static {
 
     defaults: ["storaged_defaults"],
 
-    aidl: {
-        export_aidl_headers: true,
-        local_include_dirs: ["binder"],
-        include_dirs: ["frameworks/native/aidl/binder"],
-    },
-
     srcs: [
         "storaged.cpp",
         "storaged_diskstats.cpp",
@@ -69,10 +64,15 @@ cc_library_static {
         "storaged_service.cpp",
         "storaged_utils.cpp",
         "storaged_uid_monitor.cpp",
-        "uid_info.cpp",
         "storaged.proto",
-        ":storaged_aidl",
-        ":storaged_aidl_private",
+    ],
+
+    shared_libs: [
+        "storaged_aidl_interface-cpp",
+    ],
+
+    export_shared_lib_headers: [
+        "storaged_aidl_interface-cpp",
     ],
 
     header_libs: ["libbatteryservice_headers"],
@@ -121,6 +121,31 @@ cc_test {
 }
 
 // AIDL interface between storaged and framework.jar
+aidl_interface {
+    name: "storaged_aidl_interface",
+    unstable: true,
+    srcs: [
+        "binder/android/os/IStoraged.aidl",
+        "binder/android/os/storaged/IStoragedPrivate.aidl",
+        "binder/android/os/storaged/UidInfo.aidl",
+        "binder/android/os/storaged/IoStats.aidl",
+        "binder/android/os/storaged/TaskInfo.aidl",
+    ],
+    local_include_dir: "binder",
+    backend: {
+        cpp: {
+            enabled: true,
+        },
+        java: {
+            enabled: true,
+        },
+        rust: {
+            enabled: true,
+        },
+    },
+}
+
+// AIDL interface between storaged and framework.jar
 filegroup {
     name: "storaged_aidl",
     srcs: [
@@ -133,6 +158,9 @@ filegroup {
     name: "storaged_aidl_private",
     srcs: [
         "binder/android/os/storaged/IStoragedPrivate.aidl",
+        "binder/android/os/storaged/UidInfo.aidl",
+        "binder/android/os/storaged/IoStats.aidl",
+        "binder/android/os/storaged/TaskInfo.aidl",
     ],
     path: "binder",
 }
@@ -151,7 +179,6 @@ cc_defaults {
         cc: [
             "dvander@google.com",
         ],
-        triage_assignee: "waghpawan@google.com",
     },
 }
 
@@ -169,4 +196,60 @@ cc_fuzz {
         "storaged_service_fuzzer_defaults",
     ],
     srcs: ["tests/fuzzers/storaged_private_service_fuzzer.cpp"],
+}
+
+rust_protobuf {
+    name: "libstoraged_proto_rust",
+    crate_name: "storaged_proto_rust",
+    protos: ["storaged.proto"],
+    source_stem: "storaged_proto",
+    host_supported: true,
+}
+
+rust_library {
+    name: "libstoraged_rust",
+    crate_name: "storaged_rust",
+    srcs: ["rust/src/lib.rs"],
+    edition: "2021",
+    host_supported: true,
+    rustlibs: [
+        "liblibc",
+        "libprotobuf",
+        "libstoraged_proto_rust",
+        "libcrc32fast",
+        "liblog_rust",
+    ],
+    target: {
+        android: {
+            rustlibs: [
+                "libbinder_rs",
+                "android.hardware.health-V5-rust",
+                "storaged_aidl_interface-rust",
+                "packagemanager_aidl-rust",
+                "android.os.permissions_aidl-rust",
+                "librustutils",
+            ],
+            static_libs: [
+                "android.hardware.health-translate-ndk",
+                "libhealthhalutils",
+                "libhealthshim",
+            ],
+            shared_libs: [
+                "libbase",
+                "libbinder",
+                "libutils",
+                "libcutils",
+                "android.hardware.health@1.0",
+                "android.hardware.health@2.0",
+                "android.hardware.health-V5-ndk",
+                "libbinder_ndk",
+                "libhidlbase",
+                "liblog",
+                "libprotobuf-cpp-lite",
+                "libz",
+                "packagemanager_aidl-cpp",
+                "storaged_aidl_interface-cpp",
+            ],
+        },
+    },
 }
