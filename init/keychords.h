@@ -58,7 +58,8 @@ class Keychords {
         void operator|=(const Mask& rval);
 
       private:
-        typedef unsigned int mask_t;
+        // evdev rejects bitmasks whose size is not a multiple of the kernel's long.
+        typedef unsigned long mask_t;
         static constexpr size_t kBitsPerByte = 8;
 
         std::vector<mask_t> bits_;
