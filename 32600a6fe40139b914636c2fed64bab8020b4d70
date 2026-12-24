@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "5c13b702_f4678974",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 16185
+      },
+      "writtenOn": "2026-12-24T19:58:43Z",
+      "side": 1,
+      "message": "This seems a patch for AOSP - as well as no need for the LLM\u0027y long comment.\n\nIf this was LLM assisted, mark as Assisted-by: LLM",
+      "revId": "32600a6fe40139b914636c2fed64bab8020b4d70",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    }
+  ]
+}
