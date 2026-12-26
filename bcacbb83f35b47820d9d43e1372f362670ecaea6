@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "e01526d0_85a53d9c",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 4550
+      },
+      "writtenOn": "2026-12-26T18:32:07Z",
+      "side": 1,
+      "message": "Wouldn\u0027t the fix from 17 qpr2 be sufficient? https://review.lineageos.org/c/LineageOS/android_system_core/+/524269",
+      "revId": "bcacbb83f35b47820d9d43e1372f362670ecaea6",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    }
+  ]
+}
