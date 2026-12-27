@@ -16,6 +16,23 @@
       "message": "Wouldn\u0027t the fix from 17 qpr2 be sufficient? https://review.lineageos.org/c/LineageOS/android_system_core/+/524269",
       "revId": "bcacbb83f35b47820d9d43e1372f362670ecaea6",
       "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "c96d181d_3f2805bd",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 16185
+      },
+      "writtenOn": "2026-12-27T20:42:29Z",
+      "side": 1,
+      "message": "looks like it has the same intention, at least, re-add me if that upstream commit doesn\u0027t work.",
+      "revId": "bcacbb83f35b47820d9d43e1372f362670ecaea6",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
     }
   ]
 }
