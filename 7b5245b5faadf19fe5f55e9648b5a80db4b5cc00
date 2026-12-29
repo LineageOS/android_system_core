@@ -52,6 +52,24 @@
       "parentUuid": "485ab471_3e43403c",
       "revId": "7b5245b5faadf19fe5f55e9648b5a80db4b5cc00",
       "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "baff88ed_cc2fb363",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 39200
+      },
+      "writtenOn": "2026-12-29T17:15:33Z",
+      "side": 1,
+      "message": "On AOSP 4534907 I left Code-Review+1, but I don\u0027t have permission to vote on Presubmit-Verified (there is no plain Verified label there). Let me know if anything else is needed from my side.",
+      "parentUuid": "0fad5230_99c5b723",
+      "revId": "7b5245b5faadf19fe5f55e9648b5a80db4b5cc00",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
     }
   ]
 }
