@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "342f0909_d50dc1b3",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 39200
+      },
+      "writtenOn": "2026-12-29T13:46:57Z",
+      "side": 1,
+      "message": "Submitted to AOSP first, as requested on 524754: https://android-review.googlesource.com/c/platform/system/core/+/4534907\nI\u0027ll update this change to match the AOSP version once it has been reviewed.",
+      "revId": "6a0498ec90c7926aeb215f33c982705b73af0da9",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    }
+  ]
+}
