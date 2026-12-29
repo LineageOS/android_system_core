@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "ad172006_8082001f",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 39200
+      },
+      "writtenOn": "2026-12-29T20:52:28Z",
+      "side": 1,
+      "message": "AOSP 4534907 was reviewed by David Anderson. He confirmed the bug, pointed out that .size() breaks on malformed input when \u0027\u003d\u0027 is missing, and has already fixed it with GetKernelCmdline() in Google\u0027s internal main. I abandoned the AOSP change for that reason.\n\nPatch set 2 here uses GetKernelCmdline() as well. It was only tested with a host test, not with a full build or on a device.\n\nWould you prefer to carry this until the fix arrives with the next AOSP release, or should I abandon both 524754 and 524752?",
+      "parentUuid": "342f0909_d50dc1b3",
+      "revId": "1d0b932fb7c1d57b4d810b19f8387996bd458bc6",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    }
+  ]
+}
