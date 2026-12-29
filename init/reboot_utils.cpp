@@ -63,19 +63,12 @@ void SetFatalRebootTarget(const std::optional<std::string>& reboot_target) {
     }
 
     const std::string kRebootTargetString = "androidboot.init_fatal_reboot_target";
-    auto start_pos = cmdline.find(kRebootTargetString);
-    if (start_pos == std::string::npos) {
-        android::fs_mgr::GetBootconfig(kRebootTargetString, &init_fatal_reboot_target);
-        // We already default to bootloader if no setting is provided.
-    } else {
-        const std::string kRebootTargetStringPattern = kRebootTargetString + "=";
-        start_pos += sizeof(kRebootTargetStringPattern) - 1;
-
-        auto end_pos = cmdline.find(' ', start_pos);
-        // if end_pos isn't found, then we've run off the end, but this is okay as this is the last
-        // entry, and -1 is a valid size for string::substr();
-        auto size = end_pos == std::string::npos ? -1 : end_pos - start_pos;
-        init_fatal_reboot_target = cmdline.substr(start_pos, size);
+    std::string target;
+    // We already default to bootloader if no setting is provided, or if it has no value.
+    if ((android::fs_mgr::GetKernelCmdline(kRebootTargetString, &target) ||
+         android::fs_mgr::GetBootconfig(kRebootTargetString, &target)) &&
+        !target.empty()) {
+        init_fatal_reboot_target = target;
     }
 }
 
