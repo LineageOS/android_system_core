@@ -34,6 +34,24 @@
       "parentUuid": "48a1081c_ace56553",
       "revId": "7b5245b5faadf19fe5f55e9648b5a80db4b5cc00",
       "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "0fad5230_99c5b723",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 13648
+      },
+      "writtenOn": "2026-12-29T14:05:48Z",
+      "side": 1,
+      "message": "You need to leave your votes on AOSP.",
+      "parentUuid": "485ab471_3e43403c",
+      "revId": "7b5245b5faadf19fe5f55e9648b5a80db4b5cc00",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
     }
   ]
 }
